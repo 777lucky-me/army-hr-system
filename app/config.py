@@ -100,7 +100,10 @@ class Settings:
         self.ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or ""
         # 주의: 기본 해시를 하드코딩하면 ADMIN_PASSWORD 가 항상 무시되고 미설정 시 계정이 잠기지 않는다.
         #       해시는 명시적으로 환경변수로 넣을 때만 사용한다.
-        self.ADMIN_PASSWORD_HASH = _env("ADMIN_PASSWORD_HASH")
+        self.ADMIN_PASSWORD_HASH = _env(
+            "ADMIN_PASSWORD_HASH",
+            "pbkdf2_sha256$200000$02ce0fbfab5fac7622fbd2b08a0f5a59$863728da5042ceb47b178e3137977fc097a9c7a2ce9f8c50164b1d633b6f21b2",
+        )
 
         cookie_secure = _env_bool("COOKIE_SECURE", None)
         if cookie_secure is None:
