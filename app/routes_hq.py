@@ -15,7 +15,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
-from . import auth, repo, rules, seed_data
+from . import auth, discord_dm, repo, rules, seed_data
+from .config import settings
 from .db import db
 from .errors import ApiError
 
@@ -47,6 +48,21 @@ def _parse_date(value: str, field: str):
 
 def _can(user: dict, perm: str) -> bool:
     return perm in user.get("permissions", [])
+
+
+def _notify(fn) -> None:
+    """인사 이벤트 디스코드 봇 DM 알림 훅.
+
+    · DISCORD_BOT_TOKEN 미설정 시 아무 일도 하지 않는다.
+    · 알림 조회·발송 중 어떤 예외가 나도 본 API 응답에는 영향을 주지 않는다.
+    """
+    if not discord_dm.bot_ready(settings):
+        return
+    try:
+        with db() as nconn:
+            fn(nconn)
+    except Exception as exc:  # noqa: BLE001
+        discord_dm.log(f"알림 훅 예외: {exc}")
 
 
 def _require_self_scope(user: dict, member_id: int | None, conn) -> int:
@@ -448,6 +464,24 @@ def update_assignment(member_id: int, body: AssignmentBody, request: Request, us
             _ip(request),
         )
         updated = repo.member_full(conn, _member_or_404(conn, member_id))
+    # ── 봇 DM: 보직·부대 변경 (varok.io 스타일, 슬레이트) ──
+    new_pos_name = (updated.get("position") or {}).get("name")
+    new_unit_name = (updated.get("unit") or {}).get("name")
+    parts: list[str] = []
+    if "position_id" in fields:
+        parts.append(f"보직 {new_pos_name}" if new_pos_name else "보직 해제")
+    if "unit_id" in fields:
+        parts.append(f"소속 {new_unit_name}" if new_unit_name else "소속 해제")
+    if "position_id" in fields:
+        assign_title = new_pos_name or "보직 해제"
+    else:
+        assign_title = new_unit_name or "부대 해제"
+    assign_detail = " · ".join(parts)
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, member_id,
+        header=discord_dm.HEADER_ASSIGNMENT, title=assign_title, color=discord_dm.COLOR_CHANGE,
+        detail=assign_detail, actor=user, action="보직 변경", link_label="인사행정",
+    ))
     return {"ok": True, "member": updated}
 
 
@@ -562,6 +596,21 @@ def create_point(body: PointBody, request: Request, user: dict = Depends(auth.re
             "SELECT p.*, m.display_name AS member_name FROM points_ledger p JOIN members m ON m.id=p.member_id WHERE p.id=?",
             (entry_id,),
         ).fetchone()
+    # ── 봇 DM: 포인트 지급(초록 +NP) / 차감(빨강 -NP) ──
+    if body.delta > 0:
+        _notify(lambda nconn: discord_dm.send_member_dm(
+            nconn, settings, body.member_id,
+            header=discord_dm.HEADER_POINT_GRANT, title=f"+{body.delta}P", color=discord_dm.COLOR_APPROVE,
+            detail=f"{category} · {reason} · 누적 {after['total']}P",
+            actor=user, action="지급", link_label="내 포인트",
+        ))
+    else:
+        _notify(lambda nconn: discord_dm.send_member_dm(
+            nconn, settings, body.member_id,
+            header=discord_dm.HEADER_POINT_DEDUCT, title=f"{body.delta}P", color=discord_dm.COLOR_REJECT,
+            detail=f"{reason} · 누적 {after['total']}P",
+            actor=user, action="차감", link_label="내 포인트",
+        ))
     return {"ok": True, "entry": _point_dict(entry), "summary": after}
 
 
@@ -696,6 +745,16 @@ def recommend_promotion(promo_id: int, body: ReviewBody, request: Request, user:
             "SELECT p.*, m.display_name AS member_name FROM promotions p JOIN members m ON m.id=p.member_id WHERE p.id=?",
             (promo_id,),
         ).fetchone()
+    # ── 봇 DM: 진급 검토/추천 (황토) ──
+    _promo_member_id = r["member_id"]
+    _promo_detail = f"{r['from_rank']} → {r['to_rank']}" + (
+        f" · {(body.note or '').strip()}" if (body.note or "").strip() else ""
+    )
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _promo_member_id,
+        header=discord_dm.HEADER_PROMOTION, title="추천", color=discord_dm.COLOR_REVIEW,
+        detail=_promo_detail, actor=user, action="추천", link_label="내 진급",
+    ))
     return {"ok": True, "promotion": _promotion_dict(updated)}
 
 
@@ -723,6 +782,17 @@ def approve_promotion(promo_id: int, body: ReviewBody, request: Request, user: d
             "SELECT p.*, m.display_name AS member_name FROM promotions p JOIN members m ON m.id=p.member_id WHERE p.id=?",
             (promo_id,),
         ).fetchone()
+    # ── 봇 DM: 진급 최종 승인 (초록, {계급} 진급) ──
+    _promo_member_id = r["member_id"]
+    _promo_to_rank = r["to_rank"]
+    _promo_detail = f"{r['from_rank']} → {r['to_rank']}" + (
+        f" · {(body.note or '').strip()}" if (body.note or "").strip() else ""
+    )
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _promo_member_id,
+        header=discord_dm.HEADER_PROMOTION, title=f"{_promo_to_rank} 진급", color=discord_dm.COLOR_APPROVE,
+        detail=_promo_detail, actor=user, action="승인", link_label="내 진급",
+    ))
     return {"ok": True, "promotion": _promotion_dict(updated)}
 
 
@@ -746,6 +816,16 @@ def reject_promotion(promo_id: int, body: ReviewBody, request: Request, user: di
             "SELECT p.*, m.display_name AS member_name FROM promotions p JOIN members m ON m.id=p.member_id WHERE p.id=?",
             (promo_id,),
         ).fetchone()
+    # ── 봇 DM: 진급 반려 (빨강) ──
+    _promo_member_id = r["member_id"]
+    _promo_detail = f"{r['from_rank']} → {r['to_rank']}" + (
+        f" · {(body.note or '').strip()}" if (body.note or "").strip() else ""
+    )
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _promo_member_id,
+        header=discord_dm.HEADER_PROMOTION, title="반려", color=discord_dm.COLOR_REJECT,
+        detail=_promo_detail, actor=user, action="반려", link_label="내 진급",
+    ))
     return {"ok": True, "promotion": _promotion_dict(updated)}
 
 
@@ -919,6 +999,14 @@ def approve_enlistment(enlistment_id: int, body: EnlistmentReviewBody, request: 
         payload = _enlistment_with_names(conn, r)
         payload["created_member_id"] = member_id
         member_payload = repo.member_brief(conn, m)
+    # ── 봇 DM: 전입 승인 (초록, 부대·보직·계급) ──
+    _enl_note = (body.note or "").strip()
+    _enl_detail = f"{unit['name']} · {pos['name']} · {rank}" + (f" · {_enl_note}" if _enl_note else "")
+    _notify(lambda nconn: discord_dm.send_enlistment_dm(
+        nconn, settings, payload,
+        title="승인", color=discord_dm.COLOR_APPROVE, detail=_enl_detail,
+        actor=user, action="승인", link_label="내 전입",
+    ))
     return {"ok": True, "enlistment": payload, "member": member_payload, "new_member": created}
 
 
@@ -940,6 +1028,19 @@ def reject_enlistment(enlistment_id: int, body: ReviewBody, request: Request,
                    {"applicant": e["applicant_name"], "note": body.note}, _ip(request))
         r = conn.execute("SELECT * FROM enlistments WHERE id=?", (enlistment_id,)).fetchone()
         payload = _enlistment_with_names(conn, r)
+    # ── 봇 DM: 전입 반려 (빨강) ──
+    _enl_note = (body.note or "").strip()
+    _enl_detail = " · ".join(
+        x for x in [payload.get("desired_unit_name") or "", payload.get("desired_position_name") or "",
+                    payload.get("desired_rank") or ""] if x
+    )
+    if _enl_note:
+        _enl_detail = f"{_enl_detail} · {_enl_note}" if _enl_detail else _enl_note
+    _notify(lambda nconn: discord_dm.send_enlistment_dm(
+        nconn, settings, payload,
+        title="반려", color=discord_dm.COLOR_REJECT, detail=_enl_detail,
+        actor=user, action="반려", link_label="내 전입",
+    ))
     return {"ok": True, "enlistment": payload}
 
 
@@ -1066,6 +1167,21 @@ def approve_leave(leave_id: int, body: ReviewBody, request: Request, user: dict 
             "SELECT l.*, m.display_name AS member_name FROM leaves l JOIN members m ON m.id=l.member_id WHERE l.id=?",
             (leave_id,),
         ).fetchone()
+    # ── 봇 DM: 휴가/전출 승인 (초록) ──
+    _leave_is_transfer = r["type"] == "전출"
+    _leave_header = discord_dm.HEADER_TRANSFER if _leave_is_transfer else discord_dm.HEADER_LEAVE
+    _leave_link = "내 전출" if _leave_is_transfer else "내 휴가"
+    _leave_note = (body.note or "").strip()
+    if _leave_is_transfer:
+        _leave_detail = " · ".join(x for x in [r["start_date"], (r["reason"] or "").strip(), _leave_note] if x)
+    else:
+        _leave_detail = f"{r['start_date']} ~ {r['end_date']}" + (f" · {_leave_note}" if _leave_note else "")
+    _leave_member_id = r["member_id"]
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _leave_member_id,
+        header=_leave_header, title="승인", color=discord_dm.COLOR_APPROVE,
+        detail=_leave_detail, actor=user, action="승인", link_label=_leave_link,
+    ))
     return {"ok": True, "leave": _leave_dict(updated)}
 
 
@@ -1089,6 +1205,21 @@ def reject_leave(leave_id: int, body: ReviewBody, request: Request, user: dict =
             "SELECT l.*, m.display_name AS member_name FROM leaves l JOIN members m ON m.id=l.member_id WHERE l.id=?",
             (leave_id,),
         ).fetchone()
+    # ── 봇 DM: 휴가/전출 반려 (빨강) ──
+    _leave_is_transfer = r["type"] == "전출"
+    _leave_header = discord_dm.HEADER_TRANSFER if _leave_is_transfer else discord_dm.HEADER_LEAVE
+    _leave_link = "내 전출" if _leave_is_transfer else "내 휴가"
+    _leave_note = (body.note or "").strip()
+    if _leave_is_transfer:
+        _leave_detail = " · ".join(x for x in [r["start_date"], (r["reason"] or "").strip(), _leave_note] if x)
+    else:
+        _leave_detail = f"{r['start_date']} ~ {r['end_date']}" + (f" · {_leave_note}" if _leave_note else "")
+    _leave_member_id = r["member_id"]
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _leave_member_id,
+        header=_leave_header, title="반려", color=discord_dm.COLOR_REJECT,
+        detail=_leave_detail, actor=user, action="반려", link_label=_leave_link,
+    ))
     return {"ok": True, "leave": _leave_dict(updated)}
 
 
@@ -1152,6 +1283,15 @@ def create_recommendation(body: RecommendationBody, request: Request, user: dict
             "SELECT r.*, m.display_name AS member_name FROM recommendations r JOIN members m ON m.id=r.member_id WHERE r.id=?",
             (rid,),
         ).fetchone()
+    # ── 봇 DM: 상벌 추천 (황토, 표창/징계 추천) ──
+    _rec_label = "표창" if body.kind == "상" else "징계"
+    _rec_detail = reason + (f" · {(body.detail or '').strip()}" if (body.detail or "").strip() else "")
+    _rec_member_id = body.member_id
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _rec_member_id,
+        header=discord_dm.HEADER_RECOMMENDATION, title=f"{_rec_label} 추천", color=discord_dm.COLOR_REVIEW,
+        detail=_rec_detail, actor=user, action="추천", link_label="인사행정",
+    ))
     return {"ok": True, "recommendation": _recommendation_dict(r)}
 
 
@@ -1175,6 +1315,17 @@ def approve_recommendation(rec_id: int, body: ReviewBody, request: Request, user
             "SELECT r.*, m.display_name AS member_name FROM recommendations r JOIN members m ON m.id=r.member_id WHERE r.id=?",
             (rec_id,),
         ).fetchone()
+    # ── 봇 DM: 상벌 승인 (초록) ──
+    _rec_label = "표창" if r["kind"] == "상" else "징계"
+    _rec_detail = (r["reason"] or "").strip() + (
+        f" · {(body.note or '').strip()}" if (body.note or "").strip() else ""
+    )
+    _rec_member_id = r["member_id"]
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _rec_member_id,
+        header=discord_dm.HEADER_RECOMMENDATION, title=f"{_rec_label} 승인", color=discord_dm.COLOR_APPROVE,
+        detail=_rec_detail, actor=user, action="승인", link_label="인사행정",
+    ))
     return {"ok": True, "recommendation": _recommendation_dict(updated)}
 
 
@@ -1198,6 +1349,17 @@ def reject_recommendation(rec_id: int, body: ReviewBody, request: Request, user:
             "SELECT r.*, m.display_name AS member_name FROM recommendations r JOIN members m ON m.id=r.member_id WHERE r.id=?",
             (rec_id,),
         ).fetchone()
+    # ── 봇 DM: 상벌 반려 (빨강) ──
+    _rec_label = "표창" if r["kind"] == "상" else "징계"
+    _rec_detail = (r["reason"] or "").strip() + (
+        f" · {(body.note or '').strip()}" if (body.note or "").strip() else ""
+    )
+    _rec_member_id = r["member_id"]
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _rec_member_id,
+        header=discord_dm.HEADER_RECOMMENDATION, title=f"{_rec_label} 반려", color=discord_dm.COLOR_REJECT,
+        detail=_rec_detail, actor=user, action="반려", link_label="인사행정",
+    ))
     return {"ok": True, "recommendation": _recommendation_dict(updated)}
 
 
@@ -1262,6 +1424,13 @@ def create_ban(body: BanBody, request: Request, user: dict = Depends(auth.requir
         r = conn.execute("SELECT * FROM bans WHERE id=?", (ban_id,)).fetchone()
         d = dict(r)
         d["banned_at_kst"] = rules.format_kst(r["banned_at"])
+    # ── 봇 DM: 제명 등록 (빨강) ──
+    _ban_member_id = member["id"] if member else None
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _ban_member_id,
+        header=discord_dm.HEADER_BAN, title="제명 등록", color=discord_dm.COLOR_REJECT,
+        detail=reason, actor=user, action="등록", link_label="인사행정",
+    ))
     return {"ok": True, "ban": d}
 
 
@@ -1289,6 +1458,14 @@ def release_ban(ban_id: int, body: ReviewBody, request: Request, user: dict = De
         d = dict(updated)
         d["banned_at_kst"] = rules.format_kst(updated["banned_at"])
         d["released_at_kst"] = rules.format_kst(updated["released_at"])
+    # ── 봇 DM: 제명 해제 (초록) ──
+    _ban_member_id = r["member_id"]
+    _ban_detail = (body.note or "").strip() or (r["reason"] or "").strip()
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _ban_member_id,
+        header=discord_dm.HEADER_BAN, title="제명 해제", color=discord_dm.COLOR_APPROVE,
+        detail=_ban_detail, actor=user, action="해제", link_label="인사행정",
+    ))
     return {"ok": True, "ban": d}
 
 
@@ -1471,6 +1648,15 @@ def set_user_tier(user_id: int, body: UserTierBody, request: Request, user: dict
         repo.audit(conn, user, "user.tier.update", "user", user_id,
                    {"username": row["username"], "before": before, "after": body.tier}, _ip(request))
         updated = repo.serialize_user(conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+    # ── 봇 DM: 사용자 권한(티어) 변경 (초록, {새 권한} 부여) ──
+    _tier_title = f"{rules.TIER_LABELS[body.tier]} 부여"
+    _tier_detail = f"{rules.TIER_LABELS[before]} → {rules.TIER_LABELS[body.tier]}"
+    _tier_user = dict(row)
+    _notify(lambda nconn: discord_dm.send_account_dm(
+        nconn, settings, _tier_user,
+        header=discord_dm.HEADER_TIER, title=_tier_title, color=discord_dm.COLOR_APPROVE,
+        detail=_tier_detail, actor=user, action="부여", link_label="인사행정",
+    ))
     return {"ok": True, "user": updated}
 
 

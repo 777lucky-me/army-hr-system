@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 import requests
@@ -107,7 +108,8 @@ def start_aux_server(tmpdir: Path, name: str, env_overrides: dict):
     base = f"http://127.0.0.1:{port}"
     db_path = tmpdir / f"{name}.db"
     env = os.environ.copy()
-    for k in ["DEMO_MODE", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_LOGIN_ID"]:
+    for k in ["DEMO_MODE", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_LOGIN_ID",
+              "DISCORD_BOT_TOKEN", "SITE_URL", "DISCORD_DM_MOCK_FILE", "DISCORD_API_BASE"]:
         env.pop(k, None)
     env.update({
         "DB_PATH": str(db_path),
@@ -133,6 +135,32 @@ def start_aux_server(tmpdir: Path, name: str, env_overrides: dict):
     return proc, base, log_file, log_path
 
 
+def read_dm_log(path: Path) -> list[dict]:
+    """모의 DM 훅 파일(DISCORD_DM_MOCK_FILE) — JSONL 한 줄 = 발송 1건."""
+    if not path.exists():
+        return []
+    out: list[dict] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+def wait_dm_log(path: Path, count: int, timeout: float = 5.0) -> list[dict]:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        items = read_dm_log(path)
+        if len(items) >= count:
+            return items
+        time.sleep(0.05)
+    return read_dm_log(path)
+
+
 def main() -> int:
     tmpdir = Path(tempfile.mkdtemp(prefix="army_hr_test_"))
     db_path = tmpdir / "test_army_hr.db"
@@ -153,6 +181,10 @@ def main() -> int:
         "DISCORD_BATTALION_CMD_ROLE_IDS": "",
         "DISCORD_COMPANY_CMD_ROLE_IDS": "",
         "DISCORD_HR_ROLE_IDS": "",
+        "DISCORD_BOT_TOKEN": "",
+        "SITE_URL": "",
+        "DISCORD_DM_MOCK_FILE": "",
+        "DISCORD_API_BASE": "",
         "PYTHONUNBUFFERED": "1",
     })
     log_path = tmpdir / "server.log"
@@ -1026,6 +1058,374 @@ def main() -> int:
                 try: p3.kill()
                 except Exception: pass
             lf3.close()
+
+        # ══════════════════════════════════════════════════════════
+        print("\n[10] 디스코드 봇 개인 DM 알림 — varok.io 스타일 리치 임베드")
+        # ── 10-1. 임베드 포맷 · 토큰 미설정 스킵 · 모의 훅 단위 검증 (인프로세스) ──
+        sys.path.insert(0, str(ROOT))
+        from app import discord_dm, rules as hr_rules  # noqa: E402
+
+        check("임베드 색상 상수 = 초록 0x22735C · 빨강 0xB1412A · 황토 0x85580A · 슬레이트 0x1F4D6A",
+              (discord_dm.COLOR_APPROVE, discord_dm.COLOR_REJECT, discord_dm.COLOR_REVIEW, discord_dm.COLOR_CHANGE)
+              == (0x22735C, 0xB1412A, 0x85580A, 0x1F4D6A))
+        fixed_now = datetime(2026, 12, 28, 12, 54, tzinfo=hr_rules.KST)
+        emb = discord_dm.build_embed(
+            header=discord_dm.HEADER_POINT_GRANT, title="+6P", color=discord_dm.COLOR_APPROVE,
+            unit="제3보병사단 군사경찰단", detail="활동 · 훈련 우수 · 누적 156P",
+            actor_name="ekabs1192", actor_rank="상사", action="지급", link_label="내 포인트",
+            site_url="https://army-hr-web.onrender.com", now=fixed_now,
+        )
+        emb_lines = emb["description"].split("\n")
+        check("embed(varok): author 라벨 '포인트 지급' · title '+6P' · color 초록 0x22735C",
+              "포인트 지급" in emb["author"]["name"] and emb["title"] == "+6P" and emb["color"] == 0x22735C,
+              json.dumps(emb, ensure_ascii=False))
+        check("embed(varok): description = 부대명 → 사유 → 구분선 → 처리자+계급+동작 · 시각 · 링크",
+              emb_lines[0] == "제3보병사단 군사경찰단" and "활동 · 훈련 우수 · 누적 156P" in emb_lines[1]
+              and set(emb_lines[2]) == {"─"}
+              and emb_lines[3] == "ekabs1192 상사 지급 · 오늘 12:54 · [내 포인트](https://army-hr-web.onrender.com/hq)",
+              json.dumps(emb_lines, ensure_ascii=False))
+        emb_approve = discord_dm.build_embed(
+            header=discord_dm.HEADER_LEAVE, title="승인", color=discord_dm.COLOR_APPROVE,
+            unit="제3보병사단 군사경찰단", detail="2026-12-29 ~ 2026-12-30",
+            actor_name="DUBU_273", actor_rank="대위", action="승인", link_label="내 휴가",
+            site_url="https://army-hr-web.onrender.com", now=fixed_now,
+        )
+        check("embed(varok): 휴가 승인 — 휴가 라벨 · '승인' · 처리자 대위 승인 · [내 휴가](SITE_URL/hq)",
+              "휴가" in emb_approve["author"]["name"] and emb_approve["title"] == "승인"
+              and emb_approve["color"] == 0x22735C
+              and "DUBU_273 대위 승인 · 오늘 12:54 · [내 휴가](https://army-hr-web.onrender.com/hq)" in emb_approve["description"])
+        emb_reject = discord_dm.build_embed(
+            header=discord_dm.HEADER_ENLISTMENT, title="반려", color=discord_dm.COLOR_REJECT,
+            unit="제3보병사단 군사경찰단", actor_name="최대대", actor_rank="대위", action="반려",
+            link_label="내 전입", site_url=None, now=fixed_now,
+        )
+        check("embed(varok): 반려 — 빨강 0xB1412A · SITE_URL 기본값 army-hr-web.onrender.com",
+              emb_reject["title"] == "반려" and emb_reject["color"] == 0xB1412A
+              and "[내 전입](https://army-hr-web.onrender.com/hq)" in emb_reject["description"])
+        emb_reco = discord_dm.build_embed(
+            header=discord_dm.HEADER_RECOMMENDATION, title="표창 추천", color=discord_dm.COLOR_REVIEW,
+            unit="x", actor_name="이중대", actor_rank="이병", action="추천", link_label="인사행정", now=fixed_now,
+        )
+        emb_assign = discord_dm.build_embed(
+            header=discord_dm.HEADER_ASSIGNMENT, title="분대장", color=discord_dm.COLOR_CHANGE,
+            unit="x", actor_name="a", actor_rank="대위", action="보직 변경", link_label="인사행정", now=fixed_now,
+        )
+        check("embed(varok): 추천=황토 0x85580A · 보직 변경=슬레이트 0x1F4D6A · 다른 날 시각 'MM/DD HH:MM'",
+              emb_reco["color"] == 0x85580A and emb_assign["color"] == 0x1F4D6A
+              and discord_dm.time_label("2026-12-27T09:05:00+09:00", fixed_now) == "12/27 09:05")
+
+        class _NoTokenSettings:
+            DISCORD_BOT_TOKEN = ""
+            SITE_URL = ""
+
+        class _TokenSettings:
+            DISCORD_BOT_TOKEN = "test-bot-token"
+            SITE_URL = "https://army-hr-web.onrender.com"
+
+        sent_hooks: list[dict] = []
+        no_token_result = discord_dm.send_user_dm(
+            _NoTokenSettings(), "123456789012345678", emb, dispatch_fn=sent_hooks.append, background=False
+        )
+        check("DISCORD_BOT_TOKEN 미설정: 예외 없이 스킵(False) · 발송 훅 미호출",
+              no_token_result is False and sent_hooks == [])
+        check("local:* / demo-* 계정은 알림 대상에서 제외 · 숫자 디스코드 ID만 허용",
+              discord_dm.is_notifiable_discord_id("local:soldier1") is False
+              and discord_dm.is_notifiable_discord_id("demo-admin") is False
+              and discord_dm.is_notifiable_discord_id("") is False
+              and discord_dm.is_notifiable_discord_id("123456789012345678") is True)
+        discord_dm.send_user_dm(
+            _TokenSettings(), "123456789012345678", emb, dispatch_fn=sent_hooks.append, background=False
+        )
+        check("모의 발송 훅(dispatch_fn): 대상 discord_id + 임베드 그대로 전달",
+              len(sent_hooks) == 1 and sent_hooks[0]["discord_id"] == "123456789012345678"
+              and sent_hooks[0]["embed"] == emb)
+
+        rt_yaml = (ROOT / "render.yaml").read_text(encoding="utf-8")
+        check("render.yaml: DISCORD_BOT_TOKEN = sync:false (평문 없음) + SITE_URL 기본값",
+              "- key: DISCORD_BOT_TOKEN\n        sync: false" in rt_yaml and "key: SITE_URL" in rt_yaml
+              and "army-hr-web.onrender.com" in rt_yaml)
+        env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+        check(".env.example: DISCORD_BOT_TOKEN / SITE_URL 항목 기재",
+              "DISCORD_BOT_TOKEN=" in env_example and "SITE_URL=https://army-hr-web.onrender.com" in env_example)
+        hz_main = requests.get(base + "/healthz", timeout=10).json()
+        check("/healthz(메인 서버 · 토큰 미설정): bot_notify_ready=false",
+              hz_main.get("bot_notify_ready") is False and hz_main.get("status") == "ok", str(hz_main))
+
+        # ── 10-2. Discord REST v10 호출 검증 (가짜 HTTP 서버) ──
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
+        import threading as _threading  # noqa: E402
+
+        fake_calls: list[tuple[str, str]] = []
+        fake_mode = {"block": False}
+
+        class _FakeDiscord(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # noqa: D401
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                if length:
+                    self.rfile.read(length)
+                fake_calls.append((self.path, self.headers.get("Authorization", "")))
+                if self.path == "/users/@me/channels":
+                    payload = json.dumps({"id": "999999999999999999"}).encode()
+                    self.send_response(200)
+                elif self.path.endswith("/messages"):
+                    if fake_mode["block"]:
+                        payload = json.dumps({"code": 50007, "message": "Cannot send messages to this user"}).encode()
+                        self.send_response(403)
+                    else:
+                        payload = json.dumps({"id": "1"}).encode()
+                        self.send_response(200)
+                else:
+                    payload = b"{}"
+                    self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        fake_srv = ThreadingHTTPServer(("127.0.0.1", 0), _FakeDiscord)
+        _threading.Thread(target=fake_srv.serve_forever, daemon=True).start()
+        try:
+            discord_dm.clear_channel_cache()
+            os.environ["DISCORD_API_BASE"] = f"http://127.0.0.1:{fake_srv.server_address[1]}"
+            ok_real = discord_dm.send_user_dm(_TokenSettings(), "123456789012345678", emb, background=False)
+            calls_first = list(fake_calls)
+            ok_cached = discord_dm.send_user_dm(_TokenSettings(), "123456789012345678", emb, background=False)
+            calls_cached = list(fake_calls)
+            fake_mode["block"] = True
+            blocked = discord_dm.send_user_dm(_TokenSettings(), "123456789012345678", emb, background=False)
+            fake_mode["block"] = False
+            ok_after_unblock = discord_dm.send_user_dm(_TokenSettings(), "123456789012345678", emb, background=False)
+        finally:
+            os.environ.pop("DISCORD_API_BASE", None)
+            fake_srv.shutdown()
+            fake_srv.server_close()
+            discord_dm.clear_channel_cache()
+        check("디스코드 REST v10: POST /users/@me/channels → /channels/{id}/messages · Authorization: Bot {토큰}",
+              ok_real is True and calls_first == [("/users/@me/channels", "Bot test-bot-token"),
+                                                   ("/channels/999999999999999999/messages", "Bot test-bot-token")],
+              str(calls_first))
+        check("채널 ID 메모리 캐시: 두 번째 발송은 채널 생성 없이 메시지 API만 호출",
+              ok_cached is True and len(calls_cached) == 3
+              and calls_cached[2] == ("/channels/999999999999999999/messages", "Bot test-bot-token"), str(calls_cached))
+        check("유저 DM 차단(403) 시 예외 없이 False · 캐시 제거 후 재시도 성공",
+              blocked is False and ok_after_unblock is True and len(fake_calls) >= 5,
+              f"blocked={blocked} after={ok_after_unblock} calls={fake_calls[3:]}")
+        os.environ["DISCORD_API_BASE"] = "http://127.0.0.1:1"
+        try:
+            net_fail = discord_dm.send_user_dm(_TokenSettings(), "123456789012345677", emb, background=False)
+        finally:
+            os.environ.pop("DISCORD_API_BASE", None)
+        check("네트워크 오류에도 예외 없이 False 반환 (본 API 무영향)", net_fail is False)
+
+        # ── 10-3. 토큰 + 모의 DM 파일 보조 서버: 전 인사 이벤트 E2E ──
+        mock_file = tmpdir / "dm_mock.jsonl"
+        DM_ADMIN_PW = "DmAdmin!2026"
+        DMA, DMB, DMC = "100000000000000001", "100000000000000002", "100000000000000003"
+        p4, base4, lf4, lp4 = start_aux_server(tmpdir, "aux_dm", {
+            "ADMIN_PASSWORD": DM_ADMIN_PW,
+            "DISCORD_BOT_TOKEN": "test-bot-token",
+            "DISCORD_DM_MOCK_FILE": str(mock_file),
+            "SITE_URL": "https://army-hr.example",
+        })
+        try:
+            check("보조 서버③(봇 토큰 + 모의 DM 훅) 기동", wait_ready(base4, p4),
+                  lp4.read_text(encoding="utf-8")[-400:] if lp4.exists() else "")
+            hz4 = requests.get(base4 + "/healthz", timeout=10).json()
+            check("/healthz(토큰 설정): bot_notify_ready=true", hz4.get("bot_notify_ready") is True, str(hz4))
+
+            dm_admin = login_local(base4, "ggcro101", DM_ADMIN_PW)
+            dm_a_s, r = register(base4, "dma", "김디엠", "pass1234", 11, 20)
+            dm_a_s.post(base4 + "/api/consent", json={"agree": True}, timeout=10)
+            ra = r.json(); a_mid, a_enl = ra["member_id"], ra["enlistment_id"]
+            dm_b_s, r = register(base4, "dmb", "박디엠", "pass1234", 12, None)
+            dm_b_s.post(base4 + "/api/consent", json={"agree": True}, timeout=10)
+            rb = r.json(); b_mid, b_enl = rb["member_id"], rb["enlistment_id"]
+            dm_c_s, r = register(base4, "dmc", "이디엠", "pass1234", 11, 20)
+            dm_c_s.post(base4 + "/api/consent", json={"agree": True}, timeout=10)
+            rc = r.json(); c_mid, c_enl, c_uid = rc["member_id"], rc["enlistment_id"], rc["user"]["id"]
+
+            for mid, did in [(a_mid, DMA), (b_mid, DMB), (c_mid, DMC)]:
+                rr = dm_admin.patch(base4 + f"/api/hq/members/{mid}", json={"discord_id": did}, timeout=10)
+                check(f"DM 테스트 준비: member #{mid} 디스코드 ID 연결 → 200", rr.status_code == 200, rr.text[:200])
+
+            def dm_check(label: str, idx: int, *, did: str, color: int, header_kw: str, title: str,
+                         must: tuple = (), link: str | None = None) -> dict:
+                items = wait_dm_log(mock_file, idx + 1)
+                if len(items) <= idx:
+                    check(label, False, f"DM 로그 {len(items)}건 (기대 {idx + 1}건) — 스레드 발송 누락")
+                    return {}
+                item = items[idx]
+                e = item.get("embed") or {}
+                desc = e.get("description", "")
+                ok = (
+                    item.get("discord_id") == did
+                    and e.get("color") == color
+                    and header_kw in (e.get("author") or {}).get("name", "")
+                    and e.get("title") == title
+                    and all(k in desc for k in must)
+                    and (link is None or f"]({link})" in desc)
+                )
+                check(label, ok, json.dumps(item, ensure_ascii=False)[:420])
+                return item
+
+            SITE = "https://army-hr.example/hq"
+            # 0) 전입 승인 (A) — 초록
+            r = dm_admin.post(base4 + f"/api/hq/enlistments/{a_enl}/approve", json={"note": "1중대 1소대 배치"}, timeout=10)
+            check("DM E2E: 전입 승인 API → 200", r.status_code == 200, r.text[:200])
+            dm_check("DM ① 전입 승인 → 김디엠 · 초록 · '승인' · 부대/보직/계급 · 玄雪 중령 승인 · [내 전입]", 0,
+                     did=DMA, color=0x22735C, header_kw="전입 심사", title="승인",
+                     must=("제3보병사단 군사경찰단", "1중대 1소대", "군사경찰", "이병", "1중대 1소대 배치", "玄雪 중령 승인", "오늘 "),
+                     link=SITE)
+            # 1) 전입 반려 (B) — 빨강
+            r = dm_admin.post(base4 + f"/api/hq/enlistments/{b_enl}/reject", json={"note": "정원 마감"}, timeout=10)
+            check("DM E2E: 전입 반려 API → 200", r.status_code == 200, r.text[:200])
+            dm_check("DM ② 전입 반려 → 박디엠 · 빨강 · '반려' · 반려 사유 · 玄雪 중령 반려 · [내 전입]", 1,
+                     did=DMB, color=0xB1412A, header_kw="전입 심사", title="반려",
+                     must=("1중대 2소대", "일반병", "이병", "정원 마감", "玄雪 중령 반려"), link=SITE)
+            # 2) 전입 승인 (C)
+            r = dm_admin.post(base4 + f"/api/hq/enlistments/{c_enl}/approve", json={"note": "1중대 1소대 배치"}, timeout=10)
+            dm_check("DM ③ 전입 승인 → 이디엠 · 초록 · '승인'", 2,
+                     did=DMC, color=0x22735C, header_kw="전입 심사", title="승인",
+                     must=("제3보병사단 군사경찰단", "군사경찰", "이병"), link=SITE)
+            # 3) 포인트 지급 (+6P)
+            r = dm_admin.post(base4 + "/api/hq/points", json={"member_id": a_mid, "delta": 6, "reason": "훈련 우수", "category": "훈련"}, timeout=10)
+            check("DM E2E: 포인트 +6P 지급 API → 200", r.status_code == 200, r.text[:200])
+            it_p = dm_check("DM ④ 포인트 지급 +6P → 초록 · 사유 · 누적 6P · 玄雪 중령 지급 · [내 포인트]", 3,
+                            did=DMA, color=0x22735C, header_kw="포인트 지급", title="+6P",
+                            must=("제3보병사단 군사경찰단", "훈련 우수", "누적 6P", "玄雪 중령 지급", "오늘 "),
+                            link="https://army-hr.example/hq")
+            p_lines = (it_p.get("embed") or {}).get("description", "").split("\n")
+            check("실제 +6P 임베드: 부대명 → 사유 줄 → 구분선 → 처리자 계급 지급 · 시각 · [내 포인트] 링크",
+                  len(p_lines) == 4 and p_lines[0] == "제3보병사단 군사경찰단" and "훈련 우수" in p_lines[1]
+                  and set(p_lines[2]) == {"─"}
+                  and p_lines[3].startswith("玄雪 중령 지급 · 오늘 ")
+                  and p_lines[3].endswith("[내 포인트](https://army-hr.example/hq)"), json.dumps(p_lines, ensure_ascii=False))
+            # 4) 포인트 차감 (-4P)
+            r = dm_admin.post(base4 + "/api/hq/points", json={"member_id": a_mid, "delta": -4, "reason": "지각", "category": "활동"}, timeout=10)
+            dm_check("DM ⑤ 포인트 차감 -4P → 빨강 · 누적 2P · 玄雪 중령 차감 · [내 포인트]", 4,
+                     did=DMA, color=0xB1412A, header_kw="포인트 차감", title="-4P",
+                     must=("지각", "누적 2P", "玄雪 중령 차감"), link="https://army-hr.example/hq")
+
+            # 5) 진급 신청 → 인사과 추천 → 대대장 최종 승인
+            r = dm_a_s.post(base4 + "/api/hq/promotions", json={"to_rank": "일병", "reason": "성실 근무"}, timeout=10)
+            promo_a = r.json().get("promotion", {}).get("id")
+            check("DM E2E: 김디엠 진급 신청(이병→일병) → 200", r.status_code == 200 and promo_a, r.text[:200])
+            r = dm_admin.post(base4 + f"/api/hq/promotions/{promo_a}/recommend", json={"note": "검토 완료"}, timeout=10)
+            dm_check("DM ⑥ 진급 추천 → 황토 · '추천' · 이병 → 일병 · 玄雪 중령 추천 · [내 진급]", 5,
+                     did=DMA, color=0x85580A, header_kw="진급", title="추천",
+                     must=("이병 → 일병", "검토 완료", "玄雪 중령 추천"), link=SITE)
+            r = dm_admin.post(base4 + f"/api/hq/promotions/{promo_a}/approve", json={"note": "최종 승인"}, timeout=10)
+            check("DM E2E: 진급 최종 승인 API → 200", r.status_code == 200, r.text[:200])
+            dm_check("DM ⑦ 진급 최종 승인 → 초록 · '일병 진급' · 玄雪 중령 승인 · [내 진급]", 6,
+                     did=DMA, color=0x22735C, header_kw="진급", title="일병 진급",
+                     must=("이병 → 일병", "최종 승인", "玄雪 중령 승인"), link=SITE)
+
+            # 8) 보직·부대 변경 (슬레이트)
+            r = dm_admin.patch(base4 + f"/api/hq/members/{a_mid}/assignment", json={"position_id": 13, "unit_id": 12}, timeout=10)
+            check("DM E2E: 보직·부대 변경 API → 200", r.status_code == 200, r.text[:200])
+            dm_check("DM ⑧ 보직 변경 → 슬레이트 · title '분대장' · 보직/소속 · 玄雪 중령 보직 변경 · [인사행정]", 7,
+                     did=DMA, color=0x1F4D6A, header_kw="보직 변경", title="분대장",
+                     must=("보직 분대장", "소속 1중대 2소대", "玄雪 중령 보직 변경"), link=SITE)
+
+            # 9~12) 상벌 추천/승인/반려
+            r = dm_admin.post(base4 + "/api/hq/recommendations", json={"member_id": a_mid, "kind": "상", "reason": "훈련 우수", "detail": "소대 훈련 1위"}, timeout=10)
+            rec_a = r.json().get("recommendation", {}).get("id")
+            dm_check("DM ⑨ 상벌 추천(상) → 황토 · '표창 추천' · 사유/상세 · 玄雪 중령 추천 · [인사행정]", 8,
+                     did=DMA, color=0x85580A, header_kw="상벌", title="표창 추천",
+                     must=("훈련 우수", "소대 훈련 1위", "玄雪 중령 추천"), link=SITE)
+            r = dm_admin.post(base4 + f"/api/hq/recommendations/{rec_a}/approve", json={"note": "심의 승인"}, timeout=10)
+            dm_check("DM ⑩ 상벌 승인 → 초록 · '표창 승인' · 玄雪 중령 승인 · [인사행정]", 9,
+                     did=DMA, color=0x22735C, header_kw="상벌", title="표창 승인",
+                     must=("훈련 우수", "심의 승인", "玄雪 중령 승인"), link=SITE)
+            r = dm_admin.post(base4 + "/api/hq/recommendations", json={"member_id": a_mid, "kind": "벌", "reason": "지각"}, timeout=10)
+            rec_b = r.json().get("recommendation", {}).get("id")
+            dm_check("DM ⑪ 상벌 추천(벌) → 황토 · '징계 추천' · 지각", 10,
+                     did=DMA, color=0x85580A, header_kw="상벌", title="징계 추천",
+                     must=("지각", "玄雪 중령 추천"), link=SITE)
+            r = dm_admin.post(base4 + f"/api/hq/recommendations/{rec_b}/reject", json={"note": "경고로 갈음"}, timeout=10)
+            dm_check("DM ⑫ 상벌 반려 → 빨강 · '징계 반려' · 반려 사유 · [인사행정]", 11,
+                     did=DMA, color=0xB1412A, header_kw="상벌", title="징계 반려",
+                     must=("지각", "경고로 갈음", "玄雪 중령 반려"), link=SITE)
+
+            # 13~14) 전출 신청 반려 → 재신청 승인 (A 전출)
+            r = dm_a_s.post(base4 + "/api/hq/leaves", json={"type": "전출", "start_date": "2027-01-03", "reason": "타 부대 전출"}, timeout=10)
+            tr1 = r.json().get("leave", {}).get("id")
+            check("DM E2E: 전출 신청 → 200", r.status_code == 200 and tr1, r.text[:200])
+            r = dm_admin.post(base4 + f"/api/hq/leaves/{tr1}/reject", json={"note": "인원 보충 후 재신청"}, timeout=10)
+            dm_check("DM ⑬ 전출 반려 → 빨강 · '전출' · '반려' · 사유 · 玄雪 중령 반려 · [내 전출]", 12,
+                     did=DMA, color=0xB1412A, header_kw="전출", title="반려",
+                     must=("2027-01-03", "타 부대 전출", "인원 보충 후 재신청", "玄雪 중령 반려"), link=SITE)
+            r = dm_a_s.post(base4 + "/api/hq/leaves", json={"type": "전출", "start_date": "2027-01-03", "reason": "타 부대 전출"}, timeout=10)
+            tr2 = r.json().get("leave", {}).get("id")
+            r = dm_admin.post(base4 + f"/api/hq/leaves/{tr2}/approve", json={"note": "전출 승인"}, timeout=10)
+            check("DM E2E: 전출 승인 API → 200", r.status_code == 200, r.text[:200])
+            dm_check("DM ⑭ 전출 승인 → 초록 · '전출' · '승인' · 玄雪 중령 승인 · [내 전출]", 13,
+                     did=DMA, color=0x22735C, header_kw="전출", title="승인",
+                     must=("2027-01-03", "타 부대 전출", "전출 승인", "玄雪 중령 승인"), link=SITE)
+
+            # 15~16) 휴가 신청 반려 → 재신청 승인 (C 휴가)
+            r = dm_c_s.post(base4 + "/api/hq/leaves", json={"type": "휴가", "start_date": "2027-01-05", "end_date": "2027-01-07"}, timeout=10)
+            lv1 = r.json().get("leave", {}).get("id")
+            check("DM E2E: 휴가 신청 → 200", r.status_code == 200 and lv1, r.text[:200])
+            r = dm_admin.post(base4 + f"/api/hq/leaves/{lv1}/reject", json={"note": "일정 조정"}, timeout=10)
+            dm_check("DM ⑮ 휴가 반려 → 빨강 · '휴가' · '반려' · 기간 · 玄雪 중령 반려 · [내 휴가]", 14,
+                     did=DMC, color=0xB1412A, header_kw="휴가", title="반려",
+                     must=("2027-01-05 ~ 2027-01-07", "일정 조정", "玄雪 중령 반려"), link=SITE)
+            r = dm_c_s.post(base4 + "/api/hq/leaves", json={"type": "휴가", "start_date": "2027-01-05", "end_date": "2027-01-07"}, timeout=10)
+            lv2 = r.json().get("leave", {}).get("id")
+            r = dm_admin.post(base4 + f"/api/hq/leaves/{lv2}/approve", json={"note": "휴가 승인"}, timeout=10)
+            check("DM E2E: 휴가 승인 API → 200", r.status_code == 200, r.text[:200])
+            dm_check("DM ⑯ 휴가 승인 → 초록 · '휴가' · '승인' · 기간 · 玄雪 중령 승인 · [내 휴가]", 15,
+                     did=DMC, color=0x22735C, header_kw="휴가", title="승인",
+                     must=("2027-01-05 ~ 2027-01-07", "휴가 승인", "玄雪 중령 승인"), link=SITE)
+
+            # 17~18) 제명 등록/해제 (C)
+            r = dm_admin.post(base4 + "/api/hq/bans", json={"member_id": c_mid, "reason": "규정 위반", "detail": "테스트"}, timeout=10)
+            ban_c = r.json().get("ban", {}).get("id")
+            check("DM E2E: 제명 등록 API → 200", r.status_code == 200 and ban_c, r.text[:200])
+            dm_check("DM ⑰ 제명 등록 → 빨강 · '제명 등록' · 사유 · 玄雪 중령 등록 · [인사행정]", 16,
+                     did=DMC, color=0xB1412A, header_kw="제명", title="제명 등록",
+                     must=("규정 위반", "玄雪 중령 등록"), link=SITE)
+            r = dm_admin.post(base4 + f"/api/hq/bans/{ban_c}/release", json={"note": "재심 결과 해제"}, timeout=10)
+            check("DM E2E: 제명 해제 API → 200", r.status_code == 200, r.text[:200])
+            dm_check("DM ⑱ 제명 해제 → 초록 · '제명 해제' · 해제 사유 · 玄雪 중령 해제 · [인사행정]", 17,
+                     did=DMC, color=0x22735C, header_kw="제명", title="제명 해제",
+                     must=("재심 결과 해제", "玄雪 중령 해제"), link=SITE)
+
+            # 19) 사용자 권한(티어) 변경 (C — local 계정이지만 연결된 명부의 디스코드 ID 로 발송)
+            r = dm_admin.patch(base4 + f"/api/hq/users/{c_uid}/tier", json={"tier": "hr"}, timeout=10)
+            check("DM E2E: 사용자 티어 변경 API → 200", r.status_code == 200 and r.json()["user"]["tier"] == "hr", r.text[:200])
+            dm_check("DM ⑲ 권한 변경 → 초록 · '인사과 부여' · 단원 → 인사과 · 玄雪 중령 부여 · [인사행정]", 18,
+                     did=DMC, color=0x22735C, header_kw="권한 변경", title="인사과 부여",
+                     must=("단원 → 인사과", "玄雪 중령 부여"), link=SITE)
+
+            # 전체 로그 점검
+            all_dms = read_dm_log(mock_file)
+            check("모의 DM 로그 = 19건 · 모든 대상이 숫자 디스코드 ID (local:* 계정 스킵 확인)",
+                  len(all_dms) == 19 and all(x.get("discord_id") in (DMA, DMB, DMC) for x in all_dms)
+                  and all((x.get("embed") or {}).get("footer") is None for x in all_dms),
+                  f"count={len(all_dms)} ids={sorted({x.get('discord_id') for x in all_dms})}")
+            colors_used = {(x.get("embed") or {}).get("color") for x in all_dms}
+            check("4색 컬러바 모두 사용: 초록·빨강·황토·슬레이트",
+                  colors_used == {0x22735C, 0xB1412A, 0x85580A, 0x1F4D6A}, str([hex(c) for c in colors_used if c is not None]))
+            check("모든 임베드 공통: author 라벨 + title + description(부대명·구분선·시각·링크) 구조",
+                  all(all(k in (x["embed"].get("description") or "") for k in ["─", "[내 포인트](https://army-hr.example/hq)"])
+                      or "[내 휴가](https://army-hr.example/hq)" in x["embed"]["description"]
+                      or "[내 전출](https://army-hr.example/hq)" in x["embed"]["description"]
+                      or "[내 전입](https://army-hr.example/hq)" in x["embed"]["description"]
+                      or "[내 진급](https://army-hr.example/hq)" in x["embed"]["description"]
+                      or "[인사행정](https://army-hr.example/hq)" in x["embed"]["description"]
+                      for x in all_dms))
+        finally:
+            try:
+                p4.send_signal(signal.SIGTERM); p4.wait(timeout=8)
+            except Exception:
+                try: p4.kill()
+                except Exception: pass
+            lf4.close()
 
         # 검증 후 정리 상태 확인
         check("임시 DB 파일이 프로젝트 밖(temp)에 생성됨", db_path.exists() and str(db_path).startswith(str(tmpdir)))

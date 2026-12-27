@@ -129,4 +129,4 @@ def page_hq(request: Request, user: dict | None = Depends(auth.get_optional_user
 @router.get("/healthz")
 def healthz():
     return JSONResponse({"status": "ok", "demo_mode": settings.DEMO_MODE, "oauth_ready": settings.oauth_ready,
-                         "app": "army-hr-v2"})
+                         "bot_notify_ready": bool(settings.DISCORD_BOT_TOKEN), "app": "army-hr-v2"})

@@ -66,6 +66,12 @@ class Settings:
         )
         self.DISCORD_GUILD_ID = _env("DISCORD_GUILD_ID")
         self.DISCORD_OWNER_ID = _env("DISCORD_OWNER_ID")
+        # ── 디스코드 봇 개인 DM 알림 (varok.io 스타일 임베드) ──
+        # 봇 토큰은 Render Environment(DISCORD_BOT_TOKEN, sync:false)에서만 입력한다.
+        # 비어 있으면 봇 알림은 조용히 꺼진 상태로 동작한다 (/healthz bot_notify_ready: false).
+        self.DISCORD_BOT_TOKEN = _env("DISCORD_BOT_TOKEN")
+        # 임베드 [바로가기](SITE_URL/hq) 링크에 쓰는 사이트 주소
+        self.SITE_URL = (_env("SITE_URL", "https://army-hr-web.onrender.com") or "https://army-hr-web.onrender.com").rstrip("/")
         self.SESSION_SECRET = _env("SESSION_SECRET", "dev-insecure-session-secret-change-me")
         self.PORT = int(_env("PORT", "8000") or "8000")
         self.SESSION_COOKIE = _env("SESSION_COOKIE", "army_hr_session")
@@ -92,10 +98,9 @@ class Settings:
         #   ADMIN_PASSWORD_HASH  : 선택 — 미리 만든 PBKDF2 해시(pbkdf2_sha256$iter$salt$hash)로 직접 지정
         self.ADMIN_LOGIN_ID = _env("ADMIN_LOGIN_ID", "ggcro101") or "ggcro101"
         self.ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or ""
-        self.ADMIN_PASSWORD_HASH = _env(
-            "ADMIN_PASSWORD_HASH",
-            "pbkdf2_sha256$200000$02ce0fbfab5fac7622fbd2b08a0f5a59$863728da5042ceb47b178e3137977fc097a9c7a2ce9f8c50164b1d633b6f21b2",
-        )
+        # 주의: 기본 해시를 하드코딩하면 ADMIN_PASSWORD 가 항상 무시되고 미설정 시 계정이 잠기지 않는다.
+        #       해시는 명시적으로 환경변수로 넣을 때만 사용한다.
+        self.ADMIN_PASSWORD_HASH = _env("ADMIN_PASSWORD_HASH")
 
         cookie_secure = _env_bool("COOKIE_SECURE", None)
         if cookie_secure is None:
@@ -105,6 +110,10 @@ class Settings:
     @property
     def oauth_ready(self) -> bool:
         return bool(self.DISCORD_CLIENT_ID and self.DISCORD_CLIENT_SECRET)
+
+    @property
+    def bot_notify_ready(self) -> bool:
+        return bool(self.DISCORD_BOT_TOKEN)
 
     @property
     def session_secret_safe(self) -> bool:

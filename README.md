@@ -281,11 +281,35 @@ army-hr-v2/
 
 `units` · `positions` · `members` · `notices` · `points_ledger` · `promotions` · `leaves` · **`enlistments`** · **`recommendations`** · `bans` · `audit_logs` · `users` · `login_logs` · **`role_mappings`** · `meta`
 
+## 🤖 디스코드 봇 개인 DM 알림 (varok.io 스타일 임베드)
+
+`DISCORD_BOT_TOKEN` 을 설정하면 모든 주요 인사 이벤트가 **대상자 본인에게 디스코드 봇 개인 DM**으로 발송됩니다.
+(백그라운드 데몬 스레드 발송 — 본 API 응답 지연 없음. 토큰 미설정·`local:*` 계정·`discord_id` 미연결·DM 차단(403)·네트워크 오류는 모두 조용히 스킵)
+
+| 이벤트 | 헤더 | 타이틀 | 색상 |
+|---|---|---|---|
+| 포인트 지급 / 차감 | 💰 포인트 지급 / 📉 포인트 차감 | `+6P` / `-10P` | 초록 `#22735C` / 빨강 `#B1412A` |
+| 전입 승인 / 반려 | 📋 전입 심사 | `승인` / `반려` | 초록 / 빨강 |
+| 휴가·전출 승인 / 반려 | 🪖 휴가 / 🪖 전출 | `승인` / `반려` | 초록 / 빨강 |
+| 진급 추천 / 최종 승인 / 반려 | 🎖️ 진급 | `추천` / `{계급} 진급` / `반려` | 황토 `#85580A` / 초록 / 빨강 |
+| 보직·부대 변경 | 🔀 보직 변경 | `{보직명}` | 슬레이트 `#1F4D6A` |
+| 상벌 추천 / 승인 / 반려 | 🏅 상벌 | `표창 추천` / `표창 승인` / `징계 반려` | 황토 / 초록 / 빨강 |
+| 제명 등록 / 해제 | 🚫 제명 | `제명 등록` / `제명 해제` | 빨강 / 초록 |
+| 사용자 권한(티어) 변경 | 🔑 권한 변경 | `{새 권한} 부여` (예: `인사과 부여`) | 초록 |
+
+임베드 구조: **author** 작은 구분 라벨 → **title** 핵심 결과 → **description** `소속 부대명(예: 제3보병사단 군사경찰단)` / 사유 1줄 / 구분선 / `{처리자 표시명} {처리자 계급} {동작} · 오늘 HH:MM · [내 포인트]({SITE_URL}/hq)`
+
+- 환경변수: `DISCORD_BOT_TOKEN`(Render `sync:false` — 평문 금지), `SITE_URL`(기본 `https://army-hr-web.onrender.com`)
+- 상태 확인: `GET /healthz` → `"bot_notify_ready": true|false`
+- 봇 요구사항: 같은 디스코드 서버에 봇이 있고, 사용자가 봇의 DM을 받도록 열어 두어야 함
+- 테스트·모킹: `DISCORD_DM_MOCK_FILE=<path>`(JSONL 기록) · `DISCORD_API_BASE=<url>` · `discord_dm.set_dispatcher(fn)` / `dispatch_fn=`
+
 ## ⚠️ 운영 체크리스트
 
 - [ ] `DEMO_MODE=false` (기본값 — 데모 버튼·`/auth/demo`·`/api/auth/demo` 차단)
 - [ ] `ADMIN_PASSWORD` 입력 (총관리자 玄雪 · ggcro101 로그인 — 미설정 시 계정 잠김)
 - [ ] `SESSION_SECRET` 32자 이상 랜덤
+- [ ] `DISCORD_BOT_TOKEN` 입력 (Render Environment, `sync:false`) · `SITE_URL` 확인 — `/healthz` 의 `bot_notify_ready` 확인
 - [ ] `DISCORD_OWNER_ID` 본인 디스코드 ID
 - [ ] Discord Developer Portal Redirect URL에 운영 도메인 등록
 - [ ] `DISCORD_ADMIN_ROLE_IDS` · `DISCORD_BATTALION_CMD_ROLE_IDS` · `DISCORD_COMPANY_CMD_ROLE_IDS` · `DISCORD_HR_ROLE_IDS` 입력 (또는 [역할·권한] 화면에서 저장)

@@ -35,6 +35,12 @@ services:
         sync: false
       - key: DISCORD_OWNER_ID
         sync: false
+      # ── 디스코드 봇 개인 DM 알림 (varok.io 스타일 임베드) ──
+      # 봇 토큰은 절대 평문으로 적지 않고 Render Environment 에서 직접 입력합니다.
+      - key: DISCORD_BOT_TOKEN
+        sync: false
+      - key: SITE_URL
+        value: https://army-hr-web.onrender.com
       - key: SESSION_SECRET
         sync: false
       - key: DISCORD_ADMIN_ROLE_IDS
