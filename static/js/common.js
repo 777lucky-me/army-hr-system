@@ -109,8 +109,9 @@
       var dark = theme === "dark";
       themeBtn.setAttribute("aria-label", dark ? "밝은 화면으로 전환" : "어두운 화면으로 전환");
       themeBtn.setAttribute("title", dark ? "밝은 화면으로 전환" : "어두운 화면으로 전환");
+      themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
       var icon = themeBtn.querySelector(".theme-icon");
-      if (icon) icon.textContent = dark ? "☀️" : "🌙";
+      if (icon) icon.textContent = dark ? "밝은 화면" : "어두운 화면";
     }
   }
   applyTheme(currentTheme());
@@ -123,19 +124,22 @@
   // ── 모바일 메뉴 ────────────────────────────────────────────────────
   var navToggle = document.getElementById("navToggle");
   var mainNav = document.getElementById("mainNav");
+  function setNavOpen(open) {
+    if (!navToggle || !mainNav) return;
+    mainNav.classList.toggle("is-open", open);
+    navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    navToggle.setAttribute("aria-label", open ? "메뉴 닫기" : "전체메뉴");
+  }
   if (navToggle && mainNav) {
     navToggle.addEventListener("click", function () {
-      var open = mainNav.classList.toggle("is-open");
-      navToggle.setAttribute("aria-expanded", open ? "true" : "false");
-      navToggle.textContent = open ? "✕" : "☰";
+      setNavOpen(!mainNav.classList.contains("is-open"));
     });
     document.addEventListener("click", function (ev) {
       if (!mainNav.classList.contains("is-open")) return;
-      if (!mainNav.contains(ev.target) && !navToggle.contains(ev.target)) {
-        mainNav.classList.remove("is-open");
-        navToggle.setAttribute("aria-expanded", "false");
-        navToggle.textContent = "☰";
-      }
+      if (!mainNav.contains(ev.target) && !navToggle.contains(ev.target)) setNavOpen(false);
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") setNavOpen(false);
     });
   }
 

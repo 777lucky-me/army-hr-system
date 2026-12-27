@@ -2,41 +2,36 @@
 {% block content %}
 <section class="page-head">
   <div class="container">
-    <nav class="breadcrumb" aria-label="현재 위치"><a href="/">홈</a><span class="sep">›</span><span aria-current="page">공개 조회</span></nav>
+    <nav class="breadcrumb" aria-label="현재 위치"><ol class="pf-crumb"><li><a href="/">홈</a></li><li aria-current="page">공개 조회</li></ol></nav>
     <h1>공개 조회</h1>
-    <p class="lead">닉네임으로 계급·보직·소속 부대·제명 여부를 조회합니다.</p>
+    <p class="lead">닉네임으로 소속·계급·제명 여부를 조회합니다.</p>
   </div>
 </section>
 
 <section class="section">
   <div class="container">
-    <nav class="tabs" id="lookupTabs" role="tablist" aria-label="조회 구분">
-      <button class="tab is-active" type="button" role="tab" data-tab="people" id="tabPeople">인원 조회</button>
-      <button class="tab" type="button" role="tab" data-tab="bans" id="tabBans">제명 현황 <span class="count" id="banCount">0</span></button>
+    <nav class="tabs pf-tabs" id="lookupTabs" role="tablist" aria-label="조회 구분">
+      <button class="tab is-active" type="button" role="tab" aria-selected="true" data-tab="people" id="tabPeople">인원 조회</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="bans" id="tabBans">제명 현황 <span class="count" id="banCount">0</span></button>
     </nav>
 
-    <div id="panelPeople" class="grid-main-side" role="tabpanel" aria-labelledby="tabPeople">
-      <div>
-        <form class="lookup-form card" id="lookupForm" style="margin-bottom: 16px;" role="search">
-          <div class="field">
-            <label for="lookupQuery">닉네임</label>
-            <input type="search" id="lookupQuery" name="q" placeholder="표시명 · 서버 태그 · 인증 닉네임의 일부" autocomplete="off">
-            <span class="hint">닉네임의 일부만 입력해도 됩니다. 2글자 이상 입력하십시오.</span>
-          </div>
-          <button class="btn btn-primary" type="submit">조회</button>
-        </form>
-        <div class="result-head" id="lookupResultHead"></div>
-        <div class="lookup-results" id="lookupResults" aria-live="polite">
-          <div class="empty"><strong>닉네임을 2글자 이상 입력해 조회하세요</strong><span>등록된 제3보병사단 군사경찰단 구성원의 공개 정보만 표시됩니다.</span></div>
+    <div id="panelPeople" role="tabpanel" aria-labelledby="tabPeople">
+      <form class="lookup-form" id="lookupForm" role="search" aria-label="인원 조회">
+        <div class="field">
+          <label for="lookupQuery">닉네임</label>
+          <input type="search" id="lookupQuery" name="q" placeholder="표시명 · 서버 태그 · 인증 닉네임의 일부" autocomplete="off">
+          <span class="hint">닉네임의 일부만 입력해도 됩니다. 2글자 이상 입력하십시오.</span>
         </div>
+        <button class="btn btn-primary" type="submit">조회</button>
+      </form>
+      <div class="result-head" id="lookupResultHead"></div>
+      <div class="lookup-results" id="lookupResults" aria-live="polite">
+        <div class="empty"><strong>닉네임을 2글자 이상 입력해 조회하십시오</strong><span>등록된 제3보병사단 군사경찰단 구성원의 공개 정보만 표시됩니다.</span></div>
       </div>
-      <div class="card">
-        <div class="card-head"><h3>공개 범위</h3></div>
-        <p class="small">표시명 · 서버 태그 · 인증 닉네임 · 계급 · 보직 · 소속(편제) · 제명 여부만 공개합니다.</p>
-        <p class="small mb-0 muted">디스코드 ID · 접속 기록 · 포인트 내역 · 감사 로그는 공개하지 않습니다.</p>
-        <hr class="card-rule">
-        <p class="small muted mb-0">본인 정보의 수정이 필요하면 디스코드 서버 인사행정 채널로 문의해 주세요.</p>
-      </div>
+      <aside class="plk-priv" aria-label="공개 범위">
+        <b>공개하는 정보</b>
+        <p>표시명 · 서버 태그 · 인증 닉네임 · 계급 · 보직 · 소속(편제) · 제명 여부만 공개합니다. 디스코드 ID · 접속 기록 · 포인트 내역 · 감사 로그는 공개하지 않습니다. 본인 기록의 정정은 로그인한 뒤 문의로 요청하십시오.</p>
+      </aside>
     </div>
 
     <div id="panelBans" role="tabpanel" aria-labelledby="tabBans" hidden>

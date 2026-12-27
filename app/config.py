@@ -81,13 +81,18 @@ class Settings:
         self.DISCORD_COMPANY_CMD_ROLE_IDS = _id_list("DISCORD_COMPANY_CMD_ROLE_IDS")
         self.DISCORD_HR_ROLE_IDS = _id_list("DISCORD_HR_ROLE_IDS")
 
-        # DEMO_MODE: 명시값 우선, 비어 있으면 OAuth 자격증명이 없을 때만 자동 true
+        # DEMO_MODE: 기본 false (명시적으로 true 일 때만 데모 버튼·데모 로그인 허용)
         explicit_demo = _env_bool("DEMO_MODE", None)
-        oauth_ready = bool(self.DISCORD_CLIENT_ID and self.DISCORD_CLIENT_SECRET)
-        if explicit_demo is None:
-            self.DEMO_MODE = not oauth_ready
-        else:
-            self.DEMO_MODE = bool(explicit_demo)
+        self.DEMO_MODE = bool(explicit_demo) if explicit_demo is not None else False
+
+        # ── 총관리자 전용 로컬 계정(玄雪 · ggcro101) — 환경변수에서만 비밀번호를 받는다 ──
+        # 비밀번호 평문은 코드·저장소·render.yaml 어디에도 하드코딩하지 않는다.
+        #   ADMIN_LOGIN_ID       : 로그인 아이디 (기본 ggcro101)
+        #   ADMIN_PASSWORD       : 운영(Render Environment)에서 입력하는 평문 비밀번호 → PBKDF2 해시로 저장
+        #   ADMIN_PASSWORD_HASH  : 선택 — 미리 만든 PBKDF2 해시(pbkdf2_sha256$iter$salt$hash)로 직접 지정
+        self.ADMIN_LOGIN_ID = _env("ADMIN_LOGIN_ID", "ggcro101") or "ggcro101"
+        self.ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or ""
+        self.ADMIN_PASSWORD_HASH = _env("ADMIN_PASSWORD_HASH")
 
         cookie_secure = _env_bool("COOKIE_SECURE", None)
         if cookie_secure is None:

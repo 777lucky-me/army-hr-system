@@ -17,7 +17,7 @@
 | **계급** | 대한민국 육군 **공식 19단계** — 이병·일병·상병·병장 / 하사·중사·상사·원사 / 준위 / 소위·중위·대위 / 소령·중령·대령 / 준장·소장·중장·대장 (계급장 SVG 뱃지) |
 | **보직** | 육군 **공식 보직 24종** — 사단장·부사단장·참모장·주임원사·군사경찰단장·부단장·대대장·부대대장·대대 주임원사·중대장·부중대장·행보관·소대장·부소대장·분대장·인사과장·인사담당관·교관·수사관·작전장교·특수임무대장·특수임무요원·군사경찰·일반병 |
 | **인원** | 초기 시드 = **총관리자 玄雪(중령 · 군사경찰단장) 1명뿐** — 나머지는 **자체 회원가입(/register)** → 전입 승인으로 편입 (처음부터 다 있지 않음) |
-| **가입·로그인** | **자체 회원가입**(`/register` · `POST /api/auth/register`: 아이디·표시 이름·비밀번호·희망 부대 → **이병·member 계정 + 전입 신청 자동 등록**, 비밀번호 PBKDF2-HMAC-SHA256 해시) + **자체 로그인**(`POST /api/auth/login`) + **Discord OAuth2** 병행 (+ `DEMO_MODE=true` 시 초기 시드 총관리자 1버튼) |
+| **가입·로그인** | **자체 회원가입**(`/register` · `POST /api/auth/register`: 아이디·표시 이름·비밀번호·희망 부대 → **이병·member 계정 + 전입 신청 자동 등록**, 비밀번호 PBKDF2-HMAC-SHA256 해시) + **자체 로그인**(`POST /api/auth/login`) + **Discord OAuth2** 병행 (+ `DEMO_MODE=false` 기본(운영) · `DEMO_MODE=true` 시에만 개발용 초기 시드 총관리자 1버튼) |
 | **권한** | **5단계 RBAC**: `member` · `hr` · `company_cmd` · `battalion_cmd` · `admin` — **모든 API에서 서버단 강제 검증** |
 | **전입 워크플로우** | `POST /api/hq/enlistments` (단원 신청) → `POST /api/hq/enlistments/{id}/approve\|reject` (**중대장 이상**) → 승인 시 해당 부대·보직·계급으로 **명부 자동 편입 + 감사 로그** |
 | **모션·사운드** | 승인 도장(스탬프) 쾅 오버레이 · 반려 쉐이크 · 카드 스태거 · 숫자 카운트업 · 결산 타이머 펄스 · 토스트 · Web Audio 효과음 + 상단 음소거 토글 |
@@ -35,7 +35,8 @@ python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\ac
 pip install -r requirements.txt
 
 cp .env.example .env
-# .env 에서 DEMO_MODE=true (기본값) 그대로 두면 됩니다.
+# 로컬 체험: .env 에 ADMIN_PASSWORD=원하는비밀번호 를 넣고 ggcro101 로 로그인하거나,
+# 개발용 데모 버튼이 필요하면 DEMO_MODE=true 로 두십시오 (운영 기본 false).
 
 python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
@@ -72,8 +73,14 @@ DISCORD_OWNER_ID=
 # [필수 4] 세션 서명 비밀키 (32자 이상 랜덤)
 SESSION_SECRET=          # python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
-# [필수 5] DEMO_MODE — 운영에서는 반드시 false
+# [필수 5] DEMO_MODE — 기본 false (운영에서는 그대로 false)
 DEMO_MODE=false
+
+# ── 총관리자 전용 로컬 계정 (玄雪 · j.fxz · ggcro101) ──
+# ADMIN_PASSWORD 는 Render → Environment 에서만 입력 (저장소·render.yaml 에 평문 금지)
+ADMIN_LOGIN_ID=ggcro101
+ADMIN_PASSWORD=여기에_운영_비밀번호
+# (선택) ADMIN_PASSWORD_HASH=pbkdf2_sha256$iterations$salt$hash
 
 # [역할 매핑] 5단계 RBAC ↔ 디스코드 길드 역할 ID (쉼표로 구분)
 DISCORD_ADMIN_ROLE_IDS=          # 총관리자 / 사단장 (admin)
@@ -178,7 +185,7 @@ sudo systemctl enable --now army-hr
 | GET | `/api/public/bans` | 공개 제명 현황 |
 
 ### 인증 (`/auth/*`, `/api/consent`)
-`POST /api/auth/register` (자체 회원가입 — 이병·member + 전입 자동 등록) · `POST /api/auth/login` (아이디·비밀번호) · `GET /auth/discord` → `GET /auth/discord/callback` (Discord OAuth2) · `POST /auth/demo` (DEMO 총관리자 1명) · `POST /auth/logout` · `GET /auth/me` · `POST /api/consent`
+`POST /api/auth/register` (자체 회원가입 — 이병·member + 전입 자동 등록) · `POST /api/auth/login` (아이디·비밀번호) · `GET /auth/discord` → `GET /auth/discord/callback` (Discord OAuth2) · `POST /api/auth/change-password` (본인 비밀번호 변경: 현재 비밀번호 + 새 비밀번호 6자+) · `POST /auth/demo` · `POST /api/auth/demo` (DEMO_MODE=true 일 때만 · 기본 403) · `POST /auth/logout` · `GET /auth/me` · `POST /api/consent`
 
 ### 인사행정 (`/api/hq/*`, 세션 로그인 + 권한 검증)
 | 메서드 | 경로 | 필요 권한 | 설명 |
@@ -276,7 +283,8 @@ army-hr-v2/
 
 ## ⚠️ 운영 체크리스트
 
-- [ ] `DEMO_MODE=false` (데모 로그인 차단)
+- [ ] `DEMO_MODE=false` (기본값 — 데모 버튼·`/auth/demo`·`/api/auth/demo` 차단)
+- [ ] `ADMIN_PASSWORD` 입력 (총관리자 玄雪 · ggcro101 로그인 — 미설정 시 계정 잠김)
 - [ ] `SESSION_SECRET` 32자 이상 랜덤
 - [ ] `DISCORD_OWNER_ID` 본인 디스코드 ID
 - [ ] Discord Developer Portal Redirect URL에 운영 도메인 등록

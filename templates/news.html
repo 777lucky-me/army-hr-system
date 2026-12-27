@@ -2,7 +2,7 @@
 {% block content %}
 <section class="page-head">
   <div class="container">
-    <nav class="breadcrumb" aria-label="현재 위치"><a href="/">홈</a><span class="sep">›</span><span aria-current="page">육군 소식</span></nav>
+    <nav class="breadcrumb" aria-label="현재 위치"><ol class="pf-crumb"><li><a href="/">홈</a></li><li aria-current="page">육군 소식</li></ol></nav>
     <h1>육군 소식</h1>
     <p class="lead">육군본부 · 제3보병사단 · 군사경찰단 · 중대 공지와 부대가 전체 공개로 올린 소식입니다.</p>
   </div>
@@ -10,14 +10,14 @@
 
 <section class="section">
   <div class="container">
-    <nav class="tabs" id="newsTabs" aria-label="소식 분류">
+    <nav class="tabs pf-tabs" id="newsTabs" aria-label="소식 분류">
       <a class="tab is-active" href="/news" data-cat="전체">전체</a>
     </nav>
 
-    <form class="lookup-form" id="newsSearchForm" style="margin-bottom: 18px;" role="search">
+    <form class="lookup-form" id="newsSearchForm" style="margin-bottom: 22px;" role="search">
       <div class="field">
         <label for="newsQuery">소식 제목 검색</label>
-        <input type="search" id="newsQuery" name="q" placeholder="제목의 일부를 입력하세요 (2글자 이상)">
+        <input type="search" id="newsQuery" name="q" placeholder="제목의 일부를 입력하십시오 (2글자 이상)">
         <span class="hint">2글자 이상 입력하십시오. 비우고 검색하면 전체를 봅니다.</span>
       </div>
       <button class="btn btn-primary" type="submit">검색</button>

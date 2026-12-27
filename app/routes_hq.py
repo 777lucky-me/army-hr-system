@@ -585,7 +585,7 @@ def list_promotions(status: str | None = Query(default=None), user: dict = Depen
         if status:
             where.append("p.status = ?")
             params.append(status)
-        if not _can(user, "roster.view"):
+        if not (_can(user, "promotion.review") or _can(user, "promotion.approve")):
             own = auth.self_member_row(conn, user)
             if own is None:
                 return {"ok": True, "total": 0, "items": [], "period_id": rules.period_id(),
@@ -969,6 +969,10 @@ def list_leaves(status: str | None = Query(default=None), user: dict = Depends(a
                         "can_approve_leave": _can(user, "leave.approve"), "can_approve_transfer": _can(user, "transfer.approve")}
             where.append("l.member_id = ?")
             params.append(own["id"])
+        elif not _can(user, "transfer.approve"):
+            # 중대장(휴가 관리): 전출 승인 권한이 없으므로 전출 신청은 목록에서도 제외한다.
+            where.append("l.type != ?")
+            params.append("전출")
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY l.id DESC LIMIT 200"

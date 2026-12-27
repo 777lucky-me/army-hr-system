@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="ko" data-theme="light">
+<html lang="ko" data-theme="light" data-palette="mono">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{{ page_title }} — 대한민국 육군 인사행정체계</title>
-  <meta name="description" content="대한민국 육군 인사행정체계 — 제3보병사단 군사경찰단(3사단 군경) 공식 편제 기반 육군 통합 인사행정 포털. 육군 소개, 육군 소식, 부대 안내, 조직도, 공개 조회, 인사행정 대시보드.">
+  <meta name="description" content="대한민국 육군 인사행정체계 — 제3보병사단 군사경찰단(3사단 군경) 공식 편제 기반 육군 통합 인사행정 포털. 부대 소개, 부대 소식, 부대 안내, 조직도, 공개 조회, 인사행정 대시보드.">
   <meta name="color-scheme" content="light dark">
   <script>try{var t=localStorage.getItem('army-hr-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
@@ -14,92 +14,93 @@
 <a class="skip-link" href="#main">본문 바로가기</a>
 {% if demo_mode %}
 <div class="demo-bar" role="note">
-  <span><strong>DEMO MODE</strong> — 초기 시드 계정(총관리자 玄雪)으로 바로 체험할 수 있습니다. 다른 역할은 회원가입 후 권한을 부여하세요.</span>
-  <span class="demo-bar-sub">운영 서버에서는 <code>DEMO_MODE=false</code>로 전환하세요.</span>
+  <span><strong>데모 모드</strong> — 초기 시드 계정(총관리자 玄雪)으로 바로 체험할 수 있습니다.</span>
+  <span class="demo-bar-sub">운영 서버에서는 <code>DEMO_MODE=false</code>를 유지하십시오.</span>
 </div>
 {% endif %}
-<header class="site-header">
-  <div class="header-inner container">
-    <a class="brand" href="/" aria-label="대한민국 육군 인사행정체계 홈">
-      <svg class="emblem" viewBox="0 0 64 64" aria-hidden="true">
-        <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
-        <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
-        <polyline points="20,48 32,42 44,48" fill="none" stroke="currentColor" stroke-width="2" opacity=".7" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <span class="brand-text">
-        <strong>대한민국 육군 인사행정체계</strong>
-        <small>Republic of Korea Army · Integrated HR System</small>
-      </span>
-    </a>
 
-    <nav class="main-nav" id="mainNav" aria-label="공홈 메뉴">
-      <a href="/" class="{{ 'is-active' if active == 'home' else '' }}">육군 소개</a>
-      <a href="/news" class="{{ 'is-active' if active == 'news' else '' }}">육군 소식</a>
-      <a href="/guide" class="{{ 'is-active' if active == 'guide' else '' }}">부대 안내</a>
-      <a href="/org" class="{{ 'is-active' if active == 'org' else '' }}">조직도</a>
-      <a href="/lookup" class="{{ 'is-active' if active == 'lookup' else '' }}">공개 조회</a>
-      <a href="/hq" class="nav-hq {{ 'is-active' if active == 'hq' else '' }}">인사행정</a>
-    </nav>
-
-    <div class="header-actions">
-      <button class="icon-btn" id="sfxToggle" type="button" aria-label="효과음 끄기" aria-pressed="false" title="효과음 끄기"><span class="sfx-icon" aria-hidden="true">🔊</span></button>
-      <button class="icon-btn" id="themeToggle" type="button" aria-label="어두운 화면으로 전환" title="어두운 화면으로 전환"><span class="theme-icon" aria-hidden="true">🌙</span></button>
-      {% if user %}
-        <a class="btn btn-sm btn-gold header-user" href="/hq" title="인사행정 대시보드">{{ user.display_name }} <span class="tier-chip tier-{{ user.tier }}">{{ user.tier_label }}</span></a>
-        <button class="btn btn-sm btn-ghost" id="logoutBtn" type="button">로그아웃</button>
-      {% else %}
-        <a class="btn btn-sm btn-gold" href="/login">로그인</a>
-      {% endif %}
-      <button class="icon-btn nav-toggle" id="navToggle" type="button" aria-label="메뉴 열기" aria-expanded="false" aria-controls="mainNav">☰</button>
+<header class="pubh" id="siteHeader">
+  <div class="pubh__top">
+    <div class="pubh__in">
+      <div class="pubh__util">
+        <a href="/guide">도움말</a>
+        <button type="button" class="util-btn" id="themeToggle" aria-label="어두운 화면으로 전환" title="어두운 화면으로 전환">
+          <span class="theme-icon" aria-hidden="true">화면</span>
+        </button>
+        <button type="button" class="util-btn" id="sfxToggle" aria-label="효과음 끄기" aria-pressed="false" title="효과음 끄기">
+          <span class="sfx-icon" aria-hidden="true">효과음</span>
+        </button>
+      </div>
+      <div class="pubh__brand">
+        <a class="pubh__logo" href="/" aria-label="대한민국 육군 인사행정체계 홈">
+          <svg class="pubh__emblem" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
+            <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
+            <polyline points="20,48 32,42 44,48" fill="none" stroke="currentColor" stroke-width="2" opacity=".7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="pubh__word">
+            <b>대한민국 육군</b>
+            <small>인사행정체계 · 3사단 군사경찰단</small>
+          </span>
+        </a>
+        <div class="pubh__act">
+          {% if user %}
+            <a class="pubh__user" href="/hq" title="인사행정 대시보드">{{ user.display_name }} <span class="tier-chip tier-{{ user.tier }}">{{ user.tier_label }}</span></a>
+            <button class="pubh__btn pubh__btn--plain" id="logoutBtn" type="button">로그아웃</button>
+          {% else %}
+            <a class="pubh__btn" href="/login">로그인</a>
+            <a class="pubh__btn pubh__btn--plain" href="/register">회원가입</a>
+          {% endif %}
+          <button class="pubh__all" id="navToggle" type="button" aria-label="전체메뉴" aria-expanded="false" aria-controls="mainNav">
+            <span class="pubh__bars" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
     </div>
   </div>
+  <nav class="pubh__nav main-nav" id="mainNav" aria-label="공개 메뉴">
+    <div class="pubh__in">
+      <a href="/"{% if active == 'home' %} class="is-active" aria-current="page"{% endif %}>부대 소개</a>
+      <a href="/news"{% if active == 'news' %} class="is-active" aria-current="page"{% endif %}>부대 소식</a>
+      <a href="/guide"{% if active == 'guide' %} class="is-active" aria-current="page"{% endif %}>부대 안내</a>
+      <a href="/org"{% if active == 'org' %} class="is-active" aria-current="page"{% endif %}>조직도</a>
+      <a href="/lookup"{% if active == 'lookup' %} class="is-active" aria-current="page"{% endif %}>공개 조회</a>
+      {% if user %}<a href="/hq" class="nav-hq{% if active == 'hq' %} is-active{% endif %}"{% if active == 'hq' %} aria-current="page"{% endif %}>인사행정</a>{% endif %}
+    </div>
+  </nav>
 </header>
 
 <main id="main">
 {% block content %}{% endblock %}
 </main>
 
-<footer class="site-footer">
-  <div class="container footer-grid">
-    <div class="footer-col footer-brand">
-      <div class="footer-logo">
-        <svg class="emblem" viewBox="0 0 64 64" aria-hidden="true">
-          <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
-          <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
-        </svg>
-        <div><strong>대한민국 육군 인사행정체계</strong><br><small>Republic of Korea Army · Integrated HR System</small></div>
+<footer class="pubf site-footer">
+  <div class="pubf__in">
+    <div class="pubf__cnt">
+      <div class="pubf__info">
+        <p class="pubf__addr">로블록스 커뮤니티 군사 RP ‘대한민국 육군’의 인사행정을 위한 비공식 인사행정 도구입니다.</p>
+        <ul class="pubf__cs">
+          <li><strong>편제</strong> <span>제3보병사단 군사경찰단(3사단 군경) · 계급 19단계(이병~대장) · 보직 24종</span></li>
+          <li><strong>문의</strong> <span>디스코드 인사행정 채널</span></li>
+        </ul>
       </div>
-      <p class="footer-slogan">“{{ site.slogan }}”</p>
-      <ul class="footer-plain">
-        <li><strong>대표 편제</strong> 육군본부 → 제3보병사단 → 제3보병사단 군사경찰단</li>
-        <li><strong>계급</strong> 이병 ~ 대장 (19단계) · <strong>보직</strong> 24종</li>
-        <li><strong>설립</strong> {{ site.established }}</li>
-      </ul>
+      <div class="pubf__go"><a href="/guide">이용안내</a></div>
     </div>
-    <div class="footer-col">
-      <h4>바로가기</h4>
-      <ul class="footer-links">
-        <li><a href="/">육군 소개</a></li>
-        <li><a href="/news">육군 소식</a></li>
-        <li><a href="/guide">부대 안내</a></li>
-        <li><a href="/org">조직도</a></li>
-        <li><a href="/lookup">공개 조회</a></li>
-        <li><a href="/hq">인사행정 대시보드</a></li>
-      </ul>
+    <div class="pubf__btm">
+      <div class="pubf__text">
+        <nav aria-label="바닥글 링크" class="pubf__menu">
+          <a href="/">부대 소개</a>
+          <a href="/news">부대 소식</a>
+          <a href="/guide">부대 안내</a>
+          <a href="/org">조직도</a>
+          <a href="/lookup">공개 조회</a>
+          <a href="/terms?tab=terms">이용약관</a>
+          <a href="/terms?tab=privacy"><strong>개인정보처리방침</strong></a>
+        </nav>
+        <p class="pubf__copy">© {{ year }} 대한민국 육군 인사행정체계 (ROKA HR v2). All rights reserved.</p>
+      </div>
+      <div class="pubf__id"><span>{{ site.disclaimer }}</span></div>
     </div>
-    <div class="footer-col">
-      <h4>약관 · 정책</h4>
-      <ul class="footer-links">
-        <li><a href="/terms?tab=terms">이용약관</a></li>
-        <li><a href="/terms?tab=privacy">개인정보처리방침</a></li>
-        <li><a href="/consent">개인정보·약관 동의</a></li>
-        <li><a href="/login">로그인</a></li>
-      </ul>
-    </div>
-  </div>
-  <div class="container footer-bottom">
-    <span>© {{ year }} 대한민국 육군 인사행정체계 (ROKA HR v2). All rights reserved.</span>
-    <span class="disclaimer">{{ site.disclaimer }}</span>
   </div>
 </footer>
 

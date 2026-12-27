@@ -1,8 +1,6 @@
 """Discord OAuth2 연동 + 5단계 RBAC 세션 의존성."""
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import secrets
 
@@ -13,11 +11,12 @@ from . import repo, rules
 from .config import settings
 from .db import db
 from .errors import ApiError
+from .passwords import PBKDF2_ITERATIONS, hash_password, verify_password  # noqa: F401 (하위 호환 재노출)
 
 DISCORD_API = "https://discord.com/api/v10"
 DISCORD_AUTHORIZE = "https://discord.com/oauth2/authorize"
 OAUTH_SCOPES = "identify guilds.members.read"
-CONSENT_VERSION = "2.1"
+CONSENT_VERSION = rules.CONSENT_VERSION
 
 
 # ── 요청 정보 ────────────────────────────────────────────────────────────
@@ -238,27 +237,7 @@ def upsert_user(
 
 
 # ── 로컬 계정 비밀번호 해시 (PBKDF2-HMAC-SHA256 + 랜덤 솔트) ─────────────
-PBKDF2_ITERATIONS = 200_000
-
-
-def hash_password(password: str) -> str:
-    """`pbkdf2_sha256$<iterations>$<salt_hex>$<hash_hex>` 형식으로 저장."""
-    salt = secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
-    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${dk.hex()}"
-
-
-def verify_password(password: str, stored: str | None) -> bool:
-    if not stored:
-        return False
-    try:
-        algo, iters, salt_hex, hash_hex = stored.split("$")
-        if algo != "pbkdf2_sha256":
-            return False
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(iters))
-        return hmac.compare_digest(dk.hex(), hash_hex)
-    except (ValueError, TypeError):
-        return False
+# 구현은 app/passwords.py 에 있으며, 위에서 hash_password / verify_password 를 재노출한다.
 
 
 # ── DEMO 로그인 (초기 시드 1명: 총관리자 玄雪) ──────────────────────────

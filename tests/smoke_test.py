@@ -101,6 +101,38 @@ def login_local(base: str, login_id: str, password: str, consent: bool = True) -
     return s
 
 
+def start_aux_server(tmpdir: Path, name: str, env_overrides: dict):
+    """보조 검증용 서버 기동 (기본 DEMO_MODE·ADMIN_PASSWORD 없음 상태에서 오버라이드)."""
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    db_path = tmpdir / f"{name}.db"
+    env = os.environ.copy()
+    for k in ["DEMO_MODE", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_LOGIN_ID"]:
+        env.pop(k, None)
+    env.update({
+        "DB_PATH": str(db_path),
+        "SESSION_SECRET": "test-secret-key-for-smoke-test-0123456789",
+        "DISCORD_CLIENT_ID": "",
+        "DISCORD_CLIENT_SECRET": "",
+        "DISCORD_GUILD_ID": "",
+        "DISCORD_OWNER_ID": "",
+        "DISCORD_REDIRECT_URI": f"{base}/auth/discord/callback",
+        "DISCORD_ADMIN_ROLE_IDS": "",
+        "DISCORD_BATTALION_CMD_ROLE_IDS": "",
+        "DISCORD_COMPANY_CMD_ROLE_IDS": "",
+        "DISCORD_HR_ROLE_IDS": "",
+        "PYTHONUNBUFFERED": "1",
+    })
+    env.update(env_overrides)
+    log_path = tmpdir / f"{name}.log"
+    log_file = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=str(ROOT), env=env, stdout=log_file, stderr=subprocess.STDOUT,
+    )
+    return proc, base, log_file, log_path
+
+
 def main() -> int:
     tmpdir = Path(tempfile.mkdtemp(prefix="army_hr_test_"))
     db_path = tmpdir / "test_army_hr.db"
@@ -392,8 +424,11 @@ def main() -> int:
         check("members: 회원가입 인원 5명 모두 pending · 이병 · 무보직", all(m["status"] == "pending" and m["rank"] == "이병" and m["position"] is None for m in mos["items"][1:]))
 
         us = ad.get(base + "/api/hq/users", timeout=10).json()
-        check("users: 6계정 (demo-admin + 로컬 5) · 전원 동의", us["total"] == 6 and all(u["consented_at"] for u in us["items"]), str(us["total"]))
+        check("users: 7계정 (demo-admin + 시드 총관리자 ggcro101 + 로컬 5) · 전원 동의", us["total"] == 7 and all(u["consented_at"] for u in us["items"]), str(us["total"]))
         by_name = {u["username"]: u for u in us["items"]}
+        check("users: 시드 총관리자 ggcro101 = admin · 玄雪 연결 · 로컬 계정 · 비밀번호 해시 미노출",
+              by_name.get("ggcro101", {}).get("tier") == "admin" and by_name.get("ggcro101", {}).get("linked_member_name", "").startswith("玄雪")
+              and by_name.get("ggcro101", {}).get("auth_type") == "local" and "password_hash" not in by_name["ggcro101"])
         check("users: 로컬 계정 auth_type='local' · password_hash 미노출", by_name["hr1"]["auth_type"] == "local" and "password_hash" not in by_name["hr1"] and "pass1234" not in json.dumps(us))
         check("users: 가입 직후 전원 member 티어", all(by_name[n]["tier"] == "member" for n in ["soldier1", "soldier2", "hr1", "cc1", "bc1"]))
 
@@ -844,8 +879,8 @@ def main() -> int:
 
         us = ad.get(base + "/api/hq/users", timeout=10).json()
         tiers = {u["username"]: u["tier"] for u in us["items"]}
-        check("users: 6계정 티어 = admin 1(玄雪) · hr 1 · company_cmd 1 · battalion_cmd 1 · member 2",
-              us["total"] == 6 and tiers == {"demo_admin": "admin", "soldier1": "member", "soldier2": "member", "hr1": "hr", "cc1": "company_cmd", "bc1": "battalion_cmd"}, str(tiers))
+        check("users: 7계정 티어 = admin 2(玄雪 demo_admin·ggcro101) · hr 1 · company_cmd 1 · battalion_cmd 1 · member 2",
+              us["total"] == 7 and tiers == {"demo_admin": "admin", "ggcro101": "admin", "soldier1": "member", "soldier2": "member", "hr1": "hr", "cc1": "company_cmd", "bc1": "battalion_cmd"}, str(tiers))
 
         # 총관리자 전체 권한 실증
         r = ad.post(base + "/api/hq/points", json={"member_id": soldier2_member_id, "delta": 10, "reason": "총관리자 테스트", "category": "근무"}, timeout=10)
@@ -854,6 +889,44 @@ def main() -> int:
         check("admin: 보직 변경(전체 범위 · 전입 대기 인원 배정) → 200", ad.patch(base + f"/api/hq/members/{soldier2_member_id}/assignment", json={"position_id": 20, "unit_id": 12}, timeout=10).status_code == 200)
         check("admin: GET /hq → 200", ad.get(base + "/hq", timeout=10).status_code == 200)
         check("로그인 상태에서 GET /login → /hq 리다이렉트", ad.get(base + "/login", allow_redirects=False, timeout=10).status_code in (302, 307))
+
+        # ── ZERO-LEAK UI: 역할별 /hq HTML 에 권한 없는 탭·패널이 아예 렌더링되지 않음 ──
+        all_tabs = ["overview", "myinfo", "settlement", "enlistments", "promotions", "leaves", "members",
+                    "points", "recommendations", "bans", "notices", "roles", "users", "audit", "loginlogs"]
+        role_tabs = {
+            "member": (member, ["myinfo", "enlistments", "promotions", "leaves"]),
+            "hr": (hr, ["myinfo", "enlistments", "promotions", "leaves", "points", "members"]),
+            "company_cmd": (cc, ["myinfo", "enlistments", "promotions", "leaves", "members", "notices", "recommendations"]),
+            "battalion_cmd": (bc, ["myinfo", "enlistments", "promotions", "leaves", "members", "notices", "recommendations", "bans"]),
+            "admin": (ad, all_tabs),
+        }
+        for tier_name, (sess, allowed) in role_tabs.items():
+            resp = sess.get(base + "/hq", timeout=10)
+            html = resp.text
+            forbidden = [t for t in all_tabs if t not in allowed]
+            ok_allowed = all((f'data-tab="{t}"' in html and f'id="panel-{t}"' in html) for t in allowed)
+            ok_forbidden = all((f'data-tab="{t}"' not in html and f'id="panel-{t}"' not in html) for t in forbidden)
+            check(f"ZERO-LEAK {tier_name}: /hq 200 · 허용 탭 {len(allowed)}개만 렌더 · 금지 탭 {len(forbidden)}개 없음",
+                  resp.status_code == 200 and ok_allowed and ok_forbidden,
+                  f"allowed={ok_allowed} forbidden={ok_forbidden}")
+            no_lock = all(k not in html for k in ["lock-chip", "🔒", "권한 필요", "권한 없음"])
+            check(f"ZERO-LEAK {tier_name}: 자물쇠·'권한 필요' 표시 없음", no_lock)
+        member_html = member.get(base + "/hq", timeout=10).text
+        check("ZERO-LEAK member: 관리 메뉴명(포인트 관리·인원 명부·역할·권한·감사 로그·접속 기록·사용자 계정·제명 관리·공지 관리) 없음",
+              all(w not in member_html for w in ["포인트 관리", "인원 명부", "역할·권한", "감사 로그", "접속 기록", "사용자 계정", "제명 관리", "공지 관리", "전입 심사", "진급 검토"]))
+        hr_html = hr.get(base + "/hq", timeout=10).text
+        check("ZERO-LEAK hr: 전입 심사·휴가 승인·전출 승인·제명·공지·감사·역할·사용자 계정 없음",
+              all(w not in hr_html for w in ["전입 심사", "휴가 관리", "전출 승인", "제명 관리", "공지 관리", "감사 로그", "역할·권한", "사용자 계정", "접속 기록"]))
+        cc_html = cc.get(base + "/hq", timeout=10).text
+        check("ZERO-LEAK company_cmd: 전출 승인·진급 최종 승인·제명·감사·역할·사용자 계정 없음",
+              all(w not in cc_html for w in ["진급 최종 승인", "제명 관리", "감사 로그", "역할·권한", "사용자 계정", "접속 기록"]))
+        bc_html = bc.get(base + "/hq", timeout=10).text
+        check("ZERO-LEAK battalion_cmd: 역할·권한·감사 로그·접속 기록·사용자 계정 없음",
+              all(w not in bc_html for w in ["역할·권한", "감사 로그", "접속 기록", "사용자 계정", "roleMappingRoot", "auditTable", "usersTable"]))
+        admin_html = ad.get(base + "/hq", timeout=10).text
+        check("ZERO-LEAK admin: 전체 15개 탭(역할·권한·사용자 계정·감사 로그·접속 기록 포함) + 비밀번호 변경 모달",
+              all(f'data-tab="{t}"' in admin_html for t in all_tabs) and 'id="pwModal"' in admin_html and 'id="pwForm"' in admin_html)
+
         check("admin: logout → ok", ad.post(base + "/auth/logout", timeout=10).json().get("ok") is True)
         check("admin 로그아웃 후 audit_logs → 401", ad.get(base + "/api/hq/audit_logs", timeout=10).status_code == 401)
 
@@ -884,6 +957,75 @@ def main() -> int:
         for path in ["/", "/guide", "/lookup", "/login", "/register"]:
             page = anon.get(base + path, timeout=10).text
             check(f"{path}: 국제평화지원단(구 브랜드) 잔존 없음", "국제평화지원단" not in page)
+
+        # ══════════════════════════════════════════════════════════
+        print("\n[9] 보안 업데이트 — DEMO_MODE 기본 false · ADMIN_PASSWORD 로컬 총관리자 · 비밀번호 변경")
+        ADMIN_PW = "SmokeAdmin!2026"
+        NEW_PW = "ChangedAdmin!2026"
+        p2, base2, lf2, lp2 = start_aux_server(tmpdir, "aux_admin", {"ADMIN_PASSWORD": ADMIN_PW})
+        try:
+            check("보조 서버①(ADMIN_PASSWORD, DEMO_MODE 미지정) 기동", wait_ready(base2, p2), lp2.read_text(encoding="utf-8")[-500:] if lp2.exists() else "")
+            a2 = requests.Session()
+            hz = a2.get(base2 + "/healthz", timeout=10).json()
+            check("DEMO_MODE 기본값 false (환경변수 미지정 시)", hz.get("demo_mode") is False, str(hz))
+            lg_html = a2.get(base2 + "/login", timeout=10).text
+            check("DEMO_MODE=false /login: 데모 버튼·DEMO 문구 없음", "data-demo-tier" not in lg_html and "DEMO" not in lg_html and "데모 총관리자" not in lg_html)
+            r = a2.post(base2 + "/api/auth/demo", json={"tier": "admin"}, timeout=10)
+            check("DEMO_MODE=false POST /api/auth/demo → 403 DEMO_DISABLED", r.status_code == 403 and err_code(r)[0] == "DEMO_DISABLED", str(r.status_code))
+            r = a2.post(base2 + "/auth/demo", json={"tier": "admin"}, timeout=10)
+            check("DEMO_MODE=false POST /auth/demo → 403 DEMO_DISABLED", r.status_code == 403 and err_code(r)[0] == "DEMO_DISABLED", str(r.status_code))
+            r = a2.post(base2 + "/api/auth/login", json={"login_id": "ggcro101", "password": "wrong-password"}, timeout=10)
+            check("ADMIN 로그인: 틀린 비밀번호 → 401 INVALID_CREDENTIALS", r.status_code == 401 and err_code(r)[0] == "INVALID_CREDENTIALS", str(r.status_code))
+            s2 = requests.Session()
+            r = s2.post(base2 + "/api/auth/login", json={"login_id": "ggcro101", "password": ADMIN_PW}, timeout=10)
+            dj = r.json() if r.status_code == 200 else {}
+            check("ADMIN 로그인: ADMIN_LOGIN_ID=ggcro101 + ADMIN_PASSWORD → 200 · admin · 25권한 · 玄雪 연결 · 동의 완료",
+                  r.status_code == 200 and dj.get("user", {}).get("tier") == "admin" and len(dj.get("user", {}).get("permissions", [])) == 25
+                  and dj.get("user", {}).get("linked_member_id") == 1 and dj.get("user", {}).get("display_name") == "玄雪"
+                  and dj.get("redirect") == "/hq", r.text[:300])
+            adm_html = s2.get(base2 + "/hq", timeout=10)
+            check("ADMIN /hq: admin 전체 메뉴(역할·권한·사용자 계정·감사 로그·접속 기록) 렌더", adm_html.status_code == 200 and all(f'data-tab="{t}"' in adm_html.text for t in ["roles", "users", "audit", "loginlogs", "overview"]))
+            check("ADMIN 전 권한 동작: 사용자 목록 200 · 감사 로그 200 · 역할 매핑 200",
+                  s2.get(base2 + "/api/hq/users", timeout=10).status_code == 200 and s2.get(base2 + "/api/hq/audit_logs", timeout=10).status_code == 200
+                  and s2.get(base2 + "/api/hq/role_mappings", timeout=10).status_code == 200)
+            r = s2.post(base2 + "/api/auth/change-password", json={"current_password": "wrong", "new_password": NEW_PW}, timeout=10)
+            check("change-password: 현재 비밀번호 틀림 → 401 INVALID_CURRENT_PASSWORD", r.status_code == 401 and err_code(r)[0] == "INVALID_CURRENT_PASSWORD", str(r.status_code))
+            r = s2.post(base2 + "/api/auth/change-password", json={"current_password": ADMIN_PW, "new_password": "12345"}, timeout=10)
+            check("change-password: 새 비밀번호 5자 → 400 WEAK_PASSWORD", r.status_code == 400 and err_code(r)[0] == "WEAK_PASSWORD", str(r.status_code))
+            r = s2.post(base2 + "/api/auth/change-password", json={"current_password": ADMIN_PW, "new_password": NEW_PW}, timeout=10)
+            check("change-password: 현재 비밀번호 확인 후 변경 → 200", r.status_code == 200 and r.json().get("ok") is True, r.text[:200])
+            r = requests.post(base2 + "/api/auth/login", json={"login_id": "ggcro101", "password": ADMIN_PW}, timeout=10)
+            check("change-password 후: 구 비밀번호 로그인 → 401", r.status_code == 401 and err_code(r)[0] == "INVALID_CREDENTIALS", str(r.status_code))
+            s3 = requests.Session()
+            r = s3.post(base2 + "/api/auth/login", json={"login_id": "ggcro101", "password": NEW_PW}, timeout=10)
+            check("change-password 후: 새 비밀번호 로그인 → 200 · admin", r.status_code == 200 and r.json().get("user", {}).get("tier") == "admin", r.text[:200])
+            check("change-password 감사 로그 auth.password_change 기록",
+                  any(x["action"] == "auth.password_change" for x in s3.get(base2 + "/api/hq/audit_logs?action=password", timeout=10).json().get("items", [])))
+        finally:
+            try:
+                p2.send_signal(signal.SIGTERM); p2.wait(timeout=8)
+            except Exception:
+                try: p2.kill()
+                except Exception: pass
+            lf2.close()
+
+        p3, base3, lf3, lp3 = start_aux_server(tmpdir, "aux_locked", {})
+        try:
+            check("보조 서버②(ADMIN_PASSWORD·DEMO_MODE 모두 없음) 기동", wait_ready(base3, p3))
+            r = requests.post(base3 + "/api/auth/login", json={"login_id": "ggcro101", "password": ""}, timeout=10)
+            check("ADMIN_PASSWORD 미설정: 잠긴 ggcro101 계정 → 빈 비밀번호 401 (누구도 못 들어감)", r.status_code == 401, str(r.status_code))
+            r = requests.post(base3 + "/api/auth/login", json={"login_id": "ggcro101", "password": "ggcro101"}, timeout=10)
+            check("ADMIN_PASSWORD 미설정: 추측 비밀번호 401", r.status_code == 401, str(r.status_code))
+            lf3.flush()
+            check("ADMIN_PASSWORD 미설정: 서버 콘솔 경고 로그 출력", "[army-hr] 경고" in lp3.read_text(encoding="utf-8"))
+            check("DEMO_MODE 미지정: /login 데모 버튼 없음", "data-demo-tier" not in requests.get(base3 + "/login", timeout=10).text)
+        finally:
+            try:
+                p3.send_signal(signal.SIGTERM); p3.wait(timeout=8)
+            except Exception:
+                try: p3.kill()
+                except Exception: pass
+            lf3.close()
 
         # 검증 후 정리 상태 확인
         check("임시 DB 파일이 프로젝트 밖(temp)에 생성됨", db_path.exists() and str(db_path).startswith(str(tmpdir)))

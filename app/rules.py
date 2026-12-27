@@ -8,6 +8,85 @@ from . import seed_data
 
 KST = timezone(timedelta(hours=9))
 
+# 이용약관·개인정보 처리방침 동의서 버전 (auth · db 공용)
+CONSENT_VERSION = "2.1"
+
+# /hq 대시보드 — 5단계 역할별로 렌더링할 탭(Tab) 목록.
+# 권한 없는 탭은 HTML 자체에서 렌더링하지 않는다 (ZERO-LEAK UI).
+#   member        : 내 정보 + 본인 신청(전입·진급·휴가·전출)
+#   hr            : + 포인트 관리 · 인원 명부 · 진급 검토
+#   company_cmd   : + 전입 심사 · 휴가 관리 · 소속 중대 보직 · 중대 공지 · 상벌 추천
+#   battalion_cmd : + 전출 승인 · 진급 최종 승인 · 중대장 임명/보직 · 제명 관리 · 상벌 심의 · 공지 관리
+#   admin         : 전체 (역할·권한 · 사용자 계정 · 감사 로그 · 접속 기록 포함)
+TIER_TABS: dict[str, list[str]] = {
+    "member": ["myinfo", "enlistments", "promotions", "leaves"],
+    "hr": ["myinfo", "enlistments", "promotions", "leaves", "points", "members"],
+    "company_cmd": ["myinfo", "enlistments", "promotions", "leaves", "members", "recommendations", "notices"],
+    "battalion_cmd": ["myinfo", "enlistments", "promotions", "leaves", "members", "recommendations", "bans", "notices"],
+    "admin": ["overview", "myinfo", "settlement", "enlistments", "promotions", "leaves", "members",
+              "points", "recommendations", "bans", "notices", "roles", "users", "audit", "loginlogs"],
+}
+
+# 탭별 기본 라벨 (역할에 따라 아래 TAB_LABEL_OVERRIDES 가 우선)
+TAB_LABELS: dict[str, str] = {
+    "overview": "개요",
+    "myinfo": "내 정보",
+    "settlement": "행정결산",
+    "enlistments": "전입 신청",
+    "promotions": "진급 신청",
+    "leaves": "휴가·전출 신청",
+    "members": "인원 명부",
+    "points": "포인트 관리",
+    "recommendations": "상벌 추천",
+    "bans": "제명 관리",
+    "notices": "공지 관리",
+    "roles": "역할·권한",
+    "users": "사용자 계정",
+    "audit": "감사 로그",
+    "loginlogs": "접속 기록",
+}
+TAB_LABEL_OVERRIDES: dict[str, dict[str, str]] = {
+    "hr": {"promotions": "진급 검토"},
+    "company_cmd": {"enlistments": "전입 심사", "leaves": "휴가 관리", "members": "소속 중대 보직",
+                    "recommendations": "상벌 추천", "notices": "중대 공지"},
+    "battalion_cmd": {"enlistments": "전입 심사", "promotions": "진급 최종 승인", "leaves": "휴가·전출 관리",
+                      "members": "중대장 임명·보직", "recommendations": "상벌 심의", "notices": "공지 관리"},
+    "admin": {"enlistments": "전입 심사", "promotions": "진급 관리", "leaves": "휴가·전출 관리"},
+}
+# 탭별 서버 권한(capability) — 참고·방어용 (탭 렌더링 자체는 TIER_TABS 로 이미 제한)
+TAB_PERMS: dict[str, str] = {
+    "overview": "",
+    "myinfo": "",
+    "settlement": "settlement.view_all",
+    "enlistments": "enlistment.apply",
+    "promotions": "promotion.apply",
+    "leaves": "leave.apply",
+    "members": "roster.view",
+    "points": "points.view",
+    "recommendations": "recommendation.view",
+    "bans": "ban.manage",
+    "notices": "notice.write",
+    "roles": "role.manage",
+    "users": "users.view",
+    "audit": "audit.view",
+    "loginlogs": "loginlog.view",
+}
+
+
+def tabs_for(tier: str) -> list[dict]:
+    """해당 티어에 렌더링할 탭 목록 [{key, label, perm}] (서버 템플릿용)."""
+    keys = TIER_TABS.get(tier, TIER_TABS["member"])
+    overrides = TAB_LABEL_OVERRIDES.get(tier, {})
+    out = []
+    for key in keys:
+        out.append({
+            "key": key,
+            "label": overrides.get(key, TAB_LABELS.get(key, key)),
+            "perm": TAB_PERMS.get(key, ""),
+        })
+    return out
+
+
 DAILY_POINT_LIMIT = 200
 PROMOTION_MAX_STEPS_PER_PERIOD = 2
 

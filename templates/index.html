@@ -1,146 +1,133 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="hero">
-  <div class="container hero-inner">
-    <div>
-      <span class="hero-eyebrow">REPUBLIC OF KOREA ARMY · INTEGRATED HR SYSTEM</span>
-      <h1>대한민국 육군 <span class="gold">인사행정체계</span></h1>
-      <p class="hero-en">3rd Infantry Division Military Police Group · {{ site.established }}</p>
-      <p class="hero-slogan">{{ site.slogan }}</p>
-      <div class="hero-cta">
-        <a class="btn btn-gold btn-lg" href="/hq">인사행정 대시보드</a>
-        <a class="btn btn-ghost btn-lg" href="/org">조직도 보기</a>
-        <a class="btn btn-ghost btn-lg" href="/lookup">공개 조회</a>
-      </div>
-      <div class="hero-meta">
-        <span><strong>대표 편제</strong> 제3보병사단 군사경찰단 (3사단 군경)</span>
-        <span><strong>계급</strong> 이병 ~ 대장 19단계</span>
-        <span><strong>상태</strong> {{ site.status_note }}</span>
-      </div>
+<section class="ph-band">
+  <div class="ph-in">
+    <p class="ph-eyebrow">대한민국 육군 인사행정체계</p>
+    <h1>대한민국 육군 <span>인사행정체계</span></h1>
+    <p class="ph-lead">제3보병사단 군사경찰단(3사단 군경) 공식 편제를 기준으로 운영되는 인사행정 포털입니다. 계급·보직·전입·진급·휴가·포인트 업무를 한 곳에서 처리합니다.</p>
+    <div class="ph-btns">
+      <a class="btn btn-primary btn-hero" href="/hq">인사행정 시작</a>
+      <a class="btn btn-line btn-hero" href="/lookup">공개 조회</a>
     </div>
-    <div class="hero-emblem-wrap" aria-hidden="true">
-      <svg class="hero-emblem" viewBox="0 0 64 64">
-        <path d="M32 3l26 9v19c0 16-11 27-26 32C17 58 6 47 6 31V12z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-        <path d="M32 10l5.4 11 12 1.8-8.7 8.5 2.1 12L32 37.6l-10.8 5.7 2.1-12-8.7-8.5 12-1.8z" fill="currentColor"/>
-        <polyline points="18,51 32,44 46,51" fill="none" stroke="currentColor" stroke-width="1.8" opacity=".75" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="32" cy="32" r="29" fill="none" stroke="currentColor" stroke-width=".8" opacity=".35"/>
-      </svg>
-    </div>
+    <p class="ph-note">공식 계급 19단계(이병~대장) · 공식 보직 24종 · 5단계 권한 체계 · {{ site.status_note }}</p>
   </div>
 </section>
 
-<section class="section-tight">
-  <div class="container">
+<section class="ph-sect ph-sect--flush">
+  <div class="ph-in">
+    <nav class="ph-quick" aria-label="바로가기">
+      <a href="/guide"><b>부대 안내</b><span>운영 규칙 · 행정결산 일정 · 계급 · 보직</span></a>
+      <a href="/lookup"><b>공개 조회</b><span>닉네임으로 계급 · 소속 · 제명 여부 확인</span></a>
+      <a href="/org"><b>조직도</b><span>군사경찰단 · 대대 · 중대 · 소대 편제</span></a>
+    </nav>
+  </div>
+</section>
+
+<section class="ph-sect">
+  <div class="ph-in">
     <div class="stat-grid" id="homeStats" aria-busy="true">
       <div class="stat"><div class="stat-label">복무 인원</div><div class="stat-value" data-stat="members">—</div><div class="stat-sub">초기 시드 1명(총관리자) + 회원가입 → 전입 승인으로 편입</div></div>
-      <div class="stat accent-navy"><div class="stat-label">공식 계급</div><div class="stat-value" data-stat="ranks_total">—</div><div class="stat-sub">이병 · 일병 · 상병 · 병장 ~ 준장 · 소장 · 중장 · 대장</div></div>
-      <div class="stat accent-olive"><div class="stat-label">보직 충원</div><div class="stat-value" data-stat="positions_filled">—</div><div class="stat-sub" data-stat="positions_sub">보직 24종 기준</div></div>
-      <div class="stat accent-ok"><div class="stat-label">편제 부대</div><div class="stat-value" data-stat="units">—</div><div class="stat-sub" data-stat="units_sub">대대 · 중대 · 소대 포함</div></div>
+      <div class="stat"><div class="stat-label">공식 계급</div><div class="stat-value" data-stat="ranks_total">—</div><div class="stat-sub">이병 · 일병 · 상병 · 병장 ~ 준장 · 소장 · 중장 · 대장</div></div>
+      <div class="stat"><div class="stat-label">보직 충원</div><div class="stat-value" data-stat="positions_filled">—</div><div class="stat-sub" data-stat="positions_sub">보직 24종 기준</div></div>
+      <div class="stat"><div class="stat-label">편제 부대</div><div class="stat-value" data-stat="units">—</div><div class="stat-sub" data-stat="units_sub">대대 · 중대 · 소대 포함</div></div>
     </div>
   </div>
 </section>
 
-<section class="section" style="padding-top: 8px;">
-  <div class="container grid-main-side">
-    <div class="stack">
-      <div class="card">
-        <div class="card-head">
-          <h3>다음 행정결산</h3>
-          <span class="chip chip-gold">KST 기준</span>
-        </div>
-        <div id="countdownCard" class="countdown-card">
-          <div class="cd-label">NEXT SETTLEMENT</div>
-          <div class="cd-title" id="cdTitle">일정 불러오는 중…</div>
-          <div class="countdown" id="cdCells">
-            <div class="cd-cell"><div class="cd-num" data-unit="d">--</div><div class="cd-unit">일</div></div>
-            <div class="cd-cell"><div class="cd-num" data-unit="h">--</div><div class="cd-unit">시간</div></div>
-            <div class="cd-cell"><div class="cd-num" data-unit="m">--</div><div class="cd-unit">분</div></div>
-            <div class="cd-cell"><div class="cd-num" data-unit="s">--</div><div class="cd-unit">초</div></div>
+<section class="ph-sect">
+  <div class="ph-in">
+    <div class="grid-main-side">
+      <div class="stack">
+        <div class="card">
+          <div class="card-head">
+            <h3>다음 행정결산</h3>
+            <span class="chip">KST 기준</span>
           </div>
-          <div class="cd-at" id="cdAt"></div>
+          <div id="countdownCard" class="countdown-card">
+            <div class="cd-label">다음 결산까지</div>
+            <div class="cd-title" id="cdTitle">일정 불러오는 중…</div>
+            <div class="countdown" id="cdCells">
+              <div class="cd-cell"><div class="cd-num" data-unit="d">--</div><div class="cd-unit">일</div></div>
+              <div class="cd-cell"><div class="cd-num" data-unit="h">--</div><div class="cd-unit">시간</div></div>
+              <div class="cd-cell"><div class="cd-num" data-unit="m">--</div><div class="cd-unit">분</div></div>
+              <div class="cd-cell"><div class="cd-num" data-unit="s">--</div><div class="cd-unit">초</div></div>
+            </div>
+            <div class="cd-at" id="cdAt"></div>
+          </div>
+          <p class="small muted" style="margin-top: 12px;">매주 <strong>목요일 22:00 1차(진급)</strong> · <strong>일요일 22:00 2차</strong> 결산을 진행합니다.</p>
         </div>
-        <p class="small muted" style="margin-top: 12px;">매주 <strong>목요일 22:00 1차(진급)</strong> · <strong>일요일 22:00 2차</strong> 결산을 진행합니다.</p>
-      </div>
 
-      <div class="card">
-        <div class="card-head">
-          <h3>육군 소식</h3>
-          <a class="btn btn-sm btn-outline" href="/news">전체 보기</a>
+        <div class="card">
+          <div class="card-head">
+            <h3>육군 소식</h3>
+            <a class="btn btn-sm btn-outline" href="/news">전체 보기</a>
+          </div>
+          <div class="notice-list" id="homeNotices">
+            <div class="empty"><strong>소식 불러오는 중…</strong></div>
+          </div>
         </div>
-        <div class="notice-list" id="homeNotices">
-          <div class="empty"><strong>소식 불러오는 중…</strong></div>
+
+        <div>
+          <div class="card-head">
+            <h3>편제 한눈에 보기</h3>
+            <a class="btn btn-sm btn-outline" href="/org">조직도</a>
+          </div>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>부대</th><th>구분</th><th class="num">인원</th></tr></thead>
+              <tbody id="homeUnits">
+                <tr><td colspan="3" class="muted">불러오는 중…</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
 
-      <div class="card">
-        <div class="card-head">
-          <h3>편제 한눈에 보기</h3>
-          <a class="btn btn-sm btn-outline" href="/org">조직도</a>
-        </div>
-        <div class="table-wrap">
-          <table class="data">
-            <thead><tr><th>부대</th><th>구분</th><th class="num">인원</th></tr></thead>
-            <tbody id="homeUnits">
-              <tr><td colspan="3" class="muted">불러오는 중…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><h3>공식 계급 19단계</h3><span class="chip chip-gold">이병 ~ 대장</span></div>
-        <div id="homeRanks" class="chip-list">
-          <span class="muted small">불러오는 중…</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="stack">
-      <div class="card">
-        <div class="card-head"><h3>다가오는 일정</h3></div>
-        <ul class="schedule-list" id="homeSchedule">
-          <li class="muted">일정 불러오는 중…</li>
-        </ul>
-        <p class="small muted mb-0" style="margin-top: 8px;">결산 일정은 부대 운영 상황에 따라 달라질 수 있습니다.</p>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><h3>운영 규칙 요약</h3></div>
-        <ul class="schedule-list">
-          <li><span class="sch-date">200P</span><span>1인 <strong>1일 포인트 지급 한도</strong> (인사과 · 서버 자동 검증)</span></li>
-          <li><span class="sch-date">2단계</span><span><strong>기간당 최대 진급 단계</strong> (월~일, KST)</span></li>
-          <li><span class="sch-date">목 22:00</span><span>행정결산 <strong>1차 — 진급</strong></span></li>
-          <li><span class="sch-date">일 22:00</span><span>행정결산 <strong>2차</strong></span></li>
-        </ul>
-        <a class="btn btn-sm btn-outline" href="/guide" style="margin-top: 10px;">부대 안내 자세히</a>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><h3>지휘부 현황</h3></div>
-        <div id="homeCommand" class="stack" style="gap: 8px;">
-          <div class="muted small">불러오는 중…</div>
+        <div class="card">
+          <div class="card-head"><h3>공식 계급 19단계</h3><span class="chip">이병 ~ 대장</span></div>
+          <div id="homeRanks" class="chip-list">
+            <span class="muted small">불러오는 중…</span>
+          </div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-head"><h3>5단계 권한 체계</h3></div>
-        <ul class="schedule-list">
-          <li><span class="tier-chip tier-member">단원</span><span>전입 · 휴가·전출 · 진급 신청</span></li>
-          <li><span class="tier-chip tier-hr">인사과</span><span>포인트 · 명부 수정 · 진급 추천</span></li>
-          <li><span class="tier-chip tier-company_cmd">중대장</span><span>전입·휴가 승인 · 보직 변경 · 상벌 추천</span></li>
-          <li><span class="tier-chip tier-battalion_cmd">대대장</span><span>전출·진급 최종 승인 · 제명 · 중대장 임명</span></li>
-          <li><span class="tier-chip tier-admin">총관리자</span><span>역할/권한 매핑 · 감사 로그 · 접속 기록</span></li>
-        </ul>
-      </div>
-    </div>
-  </div>
-</section>
+      <div class="stack">
+        <div class="card">
+          <div class="card-head"><h3>다가오는 일정</h3></div>
+          <ul class="schedule-list" id="homeSchedule">
+            <li class="muted">일정 불러오는 중…</li>
+          </ul>
+          <p class="small muted mb-0" style="margin-top: 8px;">결산 일정은 부대 운영 상황에 따라 달라질 수 있습니다.</p>
+        </div>
 
-<section class="section" style="padding-top: 0;">
-  <div class="container">
-    <div class="callout callout-gold">
-      <strong>안내</strong> — 이 포털은 대한민국 육군 공식 계급 19단계(이병~대장)와 공식 보직 24종, 제3보병사단 군사경찰단(3사단 군경) 편제를 기준으로 운영됩니다.
-      {{ site.disclaimer }}
+        <div class="card">
+          <div class="card-head"><h3>운영 규칙 요약</h3></div>
+          <ul class="schedule-list">
+            <li><span class="sch-date">200P</span><span>1인 <strong>1일 포인트 지급 한도</strong> (서버 자동 검증)</span></li>
+            <li><span class="sch-date">2단계</span><span><strong>기간당 최대 진급 단계</strong> (월~일, KST)</span></li>
+            <li><span class="sch-date">목 22:00</span><span>행정결산 <strong>1차 — 진급</strong></span></li>
+            <li><span class="sch-date">일 22:00</span><span>행정결산 <strong>2차</strong></span></li>
+          </ul>
+          <a class="btn btn-sm btn-outline" href="/guide" style="margin-top: 10px;">부대 안내 자세히</a>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>지휘부 현황</h3></div>
+          <div id="homeCommand" class="stack" style="gap: 8px;">
+            <div class="muted small">불러오는 중…</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>5단계 권한 체계</h3></div>
+          <ul class="schedule-list">
+            <li><span class="tier-chip tier-member">단원</span><span>본인 정보 · 전입 · 휴가·전출 · 진급 신청</span></li>
+            <li><span class="tier-chip tier-hr">인사과</span><span>포인트 · 인원 명부 · 진급 검토</span></li>
+            <li><span class="tier-chip tier-company_cmd">중대장</span><span>전입 심사 · 휴가 관리 · 보직 · 중대 공지 · 상벌 추천</span></li>
+            <li><span class="tier-chip tier-battalion_cmd">대대장</span><span>전출 승인 · 진급 최종 승인 · 제명 관리 · 상벌 심의 · 공지 관리</span></li>
+            <li><span class="tier-chip tier-admin">총관리자</span><span>역할·권한 · 사용자 계정 · 감사 로그 · 접속 기록</span></li>
+          </ul>
+        </div>
+      </div>
     </div>
   </div>
 </section>

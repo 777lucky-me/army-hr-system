@@ -2,7 +2,7 @@
 {% block content %}
 <section class="page-head">
   <div class="container">
-    <nav class="breadcrumb" aria-label="현재 위치"><a href="/">홈</a><span class="sep">›</span><span aria-current="page">{{ '이용약관' if tab != 'privacy' else '개인정보처리방침' }}</span></nav>
+    <nav class="breadcrumb" aria-label="현재 위치"><ol class="pf-crumb"><li><a href="/">홈</a></li><li aria-current="page">{{ '이용약관' if tab != 'privacy' else '개인정보처리방침' }}</li></ol></nav>
     <h1>{{ '이용약관' if tab != 'privacy' else '개인정보처리방침' }}</h1>
     <p class="lead">대한민국 육군 인사행정체계 이용 기준 · 시행일 2026-12-27 · 버전 v{{ consent_version }}</p>
   </div>
@@ -10,13 +10,13 @@
 
 <section class="section">
   <div class="container" style="max-width: 900px;">
-    <nav class="tabs" aria-label="약관 구분">
+    <nav class="tabs pf-tabs" aria-label="약관 구분">
       <a class="tab {{ 'is-active' if tab != 'privacy' else '' }}" href="/terms?tab=terms">이용약관</a>
       <a class="tab {{ 'is-active' if tab == 'privacy' else '' }}" href="/terms?tab=privacy">개인정보처리방침</a>
     </nav>
 
     {% if tab != 'privacy' %}
-    <article class="card notice-body">
+    <article class="card ah-doc notice-body">
 제1조 (목적)
 본 약관은 대한민국 육군 인사행정체계(Republic of Korea Army · Integrated HR System, 이하 "본 시스템")의 이용 조건과 절차를 정합니다. 본 시스템은 Roblox 커뮤니티 군사 RP의 ‘제3보병사단 군사경찰단(3사단 군경)’ 편제를 기준으로 운영되는 비공식 인사행정 포털이며, 실제 대한민국 정부·국방부·육군과 무관합니다.
 
@@ -58,7 +58,7 @@
 본 약관은 2026년 12월 27일부터 시행합니다.
     </article>
     {% else %}
-    <article class="card notice-body">
+    <article class="card ah-doc notice-body">
 대한민국 육군 인사행정체계(이하 "본 시스템")는 이용자의 개인정보를 중요하게 생각하며, 관련 법령과 아래의 방침에 따라 개인정보를 처리합니다.
 
 1. 수집하는 개인정보 항목

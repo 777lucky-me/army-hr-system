@@ -1,83 +1,79 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="auth-wrap">
-  <div class="auth-card">
-    <svg class="auth-emblem" viewBox="0 0 64 64" aria-hidden="true">
-      <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
-      <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
-    </svg>
-    <h1>인사행정체계 로그인</h1>
-    <p class="auth-sub">대한민국 육군 · 제3보병사단 군사경찰단</p>
+<div class="lg">
+  <div class="lg-wrap">
+    <section class="card lg-card" aria-label="로그인">
+      <header class="lg-brand">
+        <span class="int-logo" aria-hidden="true">
+          <svg class="ico" viewBox="0 0 64 64">
+            <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
+            <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
+          </svg>
+        </span>
+        <p class="lg-svc">대한민국 육군 인사행정체계</p>
+      </header>
+      <h1 class="lg-h">로그인</h1>
+      <p class="lg-once">아이디와 비밀번호로 로그인하거나 디스코드 계정으로 로그인합니다. 로그인 시각·기기 정보와 계정 변경 기록이 저장됩니다.</p>
 
-    {% if notice == 'demo' %}
-      <div class="callout callout-info" style="margin-bottom: 14px;">디스코드 OAuth가 설정되지 않아 로그인 화면으로 안내했습니다.</div>
-    {% endif %}
-    {% if error %}
-      {% if error == 'discord_denied' %}
-        <div class="error-box" style="margin-bottom: 14px;">디스코드 인증이 취소되었습니다. 다시 시도해 주세요.</div>
-      {% elif error == 'invalid_state' %}
-        <div class="error-box" style="margin-bottom: 14px;">보안 상태 값이 일치하지 않습니다. 다시 로그인해 주세요.</div>
-      {% else %}
-        <div class="error-box" style="margin-bottom: 14px;">로그인에 실패했습니다. 잠시 후 다시 시도해 주세요. ({{ error }})</div>
+      {% if notice == 'demo' %}
+        <div class="callout" style="margin-bottom: 14px;">디스코드 로그인이 설정되지 않아 로그인 화면으로 안내했습니다.</div>
       {% endif %}
-    {% endif %}
+      {% if error %}
+        {% if error == 'discord_denied' %}
+          <div class="error-box" style="margin-bottom: 14px;">디스코드 인증이 취소되었습니다. 다시 시도해 주십시오.</div>
+        {% elif error == 'invalid_state' %}
+          <div class="error-box" style="margin-bottom: 14px;">보안 상태 값이 일치하지 않습니다. 다시 로그인해 주십시오.</div>
+        {% else %}
+          <div class="error-box" style="margin-bottom: 14px;">로그인에 실패했습니다. 잠시 후 다시 시도해 주십시오. ({{ error }})</div>
+        {% endif %}
+      {% endif %}
 
-    <form id="localLoginForm" class="form-grid" autocomplete="on" style="margin-bottom: 4px;">
-      <div class="field full">
-        <label for="loginId">아이디</label>
-        <input type="text" id="loginId" name="username" autocomplete="username" placeholder="회원가입 때 만든 아이디 (영문·숫자·_)" required>
+      <form id="localLoginForm" class="lg-form" autocomplete="on">
+        <div class="field full">
+          <label for="loginId">아이디</label>
+          <input type="text" id="loginId" name="username" autocomplete="username" placeholder="아이디 (영문·숫자·밑줄 3~20자)" required>
+        </div>
+        <div class="field full">
+          <label for="loginPassword">비밀번호</label>
+          <input type="password" id="loginPassword" name="password" autocomplete="current-password" placeholder="비밀번호" required>
+        </div>
+        <button class="btn btn-primary lg-block" type="submit" id="loginSubmit">로그인</button>
+      </form>
+
+      <div class="auth-or"><span>또는</span></div>
+
+      <a class="btn btn-discord lg-block" href="/auth/discord?next={{ next_url | urlencode }}">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.3 4.5A19.8 19.8 0 0 0 15.4 3l-.3.6a18.4 18.4 0 0 1 4.3 1.4A17.2 17.2 0 0 0 12 4.5a17.2 17.2 0 0 0-7.4.5 18.4 18.4 0 0 1 4.3-1.4L8.6 3a19.8 19.8 0 0 0-4.9 1.5C1 8.9.4 13.2.7 17.4A19.7 19.7 0 0 0 6.7 20l.7-1.1a12.8 12.8 0 0 1-2-.9l.5-.4a14.1 14.1 0 0 0 12.2 0l.5.4a12.8 12.8 0 0 1-2 .9l.7 1.1a19.7 19.7 0 0 0 6-2.6c.4-4.9-.7-9.2-3-12.9ZM8.6 15.1c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Zm6.8 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Z"/></svg>
+        <span>디스코드로 로그인</span>
+      </a>
+      {% if not oauth_ready %}
+        <p class="set-hint lg-once">디스코드 로그인이 아직 설정되지 않았습니다. 아이디·비밀번호로 로그인하거나 회원가입을 이용하십시오.</p>
+      {% else %}
+        <p class="set-hint lg-once">Discord 승인 화면에는 Developer Portal에 등록한 앱 이름이 표시됩니다.</p>
+      {% endif %}
+
+      <div class="lg-join">
+        <span>계정이 없으십니까?</span>
+        <a class="btn btn-line lg-block" href="/register?next={{ next_url | urlencode }}">회원가입</a>
       </div>
-      <div class="field full">
-        <label for="loginPassword">비밀번호</label>
-        <input type="password" id="loginPassword" name="password" autocomplete="current-password" placeholder="비밀번호" required>
-      </div>
-      <div class="full btn-row">
-        <button class="btn btn-primary btn-lg" type="submit" id="loginSubmit" style="width: 100%;">로그인</button>
-      </div>
-    </form>
 
-    <div class="auth-or"><span>또는</span></div>
-
-    <a class="btn btn-discord btn-lg" href="/auth/discord?next={{ next_url | urlencode }}">디스코드로 로그인</a>
-    {% if not oauth_ready %}
-      <p class="small muted" style="margin-top: 10px;">디스코드 OAuth가 아직 설정되지 않았습니다. <code>.env</code>에 <code>DISCORD_CLIENT_ID</code> · <code>DISCORD_CLIENT_SECRET</code> · <code>DISCORD_REDIRECT_URI</code>를 채워 주세요.</p>
-    {% else %}
-      <p class="small muted" style="margin-top: 10px;">Discord 승인 화면에는 Developer Portal에 등록한 앱 이름이 표시됩니다.</p>
-    {% endif %}
-
-    <div class="auth-desc" style="margin-top: 16px;">
-      <strong>계정이 없으신가요?</strong> 회원가입에서 아이디·표시 이름·비밀번호·희망 부대를 입력하면
-      <strong>이병 · 단원(member)</strong> 계정과 <strong>전입 신청</strong>이 자동 등록됩니다.
-      이후 중대장 이상의 전입 승인으로 명부에 정식 편입됩니다.
-    </div>
-    <a class="btn btn-gold btn-lg" href="/register?next={{ next_url | urlencode }}" style="width: 100%;">회원가입</a>
-
-    {% if demo_mode and demo_accounts %}
-    <div class="demo-box">
-      <h3>DEMO MODE — 초기 시드 계정(총관리자)으로 바로 체험</h3>
-      <div class="btn-row">
+      {% if demo_mode and demo_accounts %}
+      <div class="lg-demo">
+        <p class="lg-once">데모 모드가 켜져 있어 초기 시드 총관리자 계정으로 바로 들어갈 수 있습니다.</p>
         {% for acc in demo_accounts %}
-        <button class="demo-role" type="button" data-demo-tier="{{ acc.tier }}">
-          <span class="dr-icon" aria-hidden="true">{{ acc.icon }}</span>
-          <span>
-            <span class="dr-name">{{ acc.label }} <span class="tier-chip tier-{{ acc.tier }}">{{ acc.tier }}</span></span>
-            <span class="dr-blurb">{{ acc.blurb }}</span>
-          </span>
-          <span class="dr-arrow" aria-hidden="true">→</span>
-        </button>
+        <button class="btn btn-line lg-block" type="button" data-demo-tier="{{ acc.tier }}">데모 총관리자로 체험</button>
         {% endfor %}
       </div>
-      <p class="small muted" style="margin: 8px 0 0;">다른 역할(인사과·중대장·대대장·단원)은 회원가입으로 계정을 만든 뒤 총관리자가 [역할·권한]에서 부여합니다.</p>
-    </div>
-    {% endif %}
+      {% endif %}
+    </section>
 
-    <div class="auth-links">
+    <nav class="lg-foot" aria-label="약관과 공개 안내">
       <a href="/terms?tab=terms">이용약관</a>
-      <a href="/terms?tab=privacy">개인정보처리방침</a>
-      <a href="/org">조직도</a>
+      <a href="/terms?tab=privacy"><strong>개인정보처리방침</strong></a>
+      <a href="/">부대 소개</a>
       <a href="/lookup">공개 조회</a>
-    </div>
-    <p class="small muted" style="text-align: center; margin: 14px 0 0;">{{ site.disclaimer }}</p>
+    </nav>
+    <p class="lg-unoff">{{ site.disclaimer }}</p>
   </div>
 </div>
 {% endblock %}

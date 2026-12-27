@@ -40,6 +40,11 @@ class LoginBody(BaseModel):
     password: str
 
 
+class ChangePasswordBody(BaseModel):
+    current_password: str | None = None
+    new_password: str
+
+
 # ── 자체 회원가입 (아이디·표시 이름·비밀번호·희망 부대) ─────────────────
 @router.post("/api/auth/register")
 def register(request: Request, body: RegisterBody):
@@ -204,6 +209,39 @@ def discord_callback(request: Request, code: str | None = None, state: str | Non
 def demo_login(request: Request, body: DemoBody):
     result = auth.demo_login(request, body.tier, body.next)
     return {"ok": True, "user": result["user"], "redirect": result["redirect"]}
+
+
+@router.post("/api/auth/demo")
+def demo_login_api(request: Request, body: DemoBody):
+    """DEMO_MODE=true 일 때만 허용되는 데모 로그인 (/auth/demo 와 동일 · 기본 false → 403)."""
+    result = auth.demo_login(request, body.tier, body.next)
+    return {"ok": True, "user": result["user"], "redirect": result["redirect"]}
+
+
+# ── 본인 비밀번호 변경 (로그인한 본인만 · 현재 비밀번호 확인) ─────────────
+@router.post("/api/auth/change-password")
+def change_password(request: Request, body: ChangePasswordBody, user: dict = Depends(auth.require_user)):
+    new_pw = body.new_password or ""
+    if len(new_pw) < 6 or len(new_pw) > 128:
+        raise ApiError(400, "WEAK_PASSWORD", "새 비밀번호는 6자 이상 128자 이하로 입력하십시오.")
+    ip, ua = auth.client_ip(request), request.headers.get("user-agent", "")
+    with db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE discord_id = ?", (user["discord_id"],)).fetchone()
+        if row is None:
+            raise ApiError(401, "AUTH_REQUIRED", "로그인이 필요합니다.")
+        has_hash = bool(row["password_hash"])
+        if has_hash:
+            current = body.current_password or ""
+            if not current or not auth.verify_password(current, row["password_hash"]):
+                raise ApiError(401, "INVALID_CURRENT_PASSWORD", "현재 비밀번호가 올바르지 않습니다.")
+        elif row["auth_type"] == "discord" and not row["password_hash"]:
+            # 디스코드 OAuth 전용 계정: 세션으로 본인 확인됐으므로 최초 로컬 비밀번호 설정에 사용할 수 있다.
+            pass
+        new_hash = auth.hash_password(new_pw)
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, row["id"]))
+        repo.login_log(conn, user, "password_change", ip, ua, detail="본인 비밀번호 변경")
+        repo.audit(conn, user, "auth.password_change", "user", user["id"], {"changed": not has_hash and "set" or "changed"}, ip)
+    return {"ok": True, "changed": True}
 
 
 @router.post("/auth/logout")

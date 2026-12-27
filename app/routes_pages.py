@@ -114,7 +114,16 @@ def page_hq(request: Request, user: dict | None = Depends(auth.get_optional_user
         return RedirectResponse("/login?next=/hq", status_code=302)
     if not user.get("consented_at"):
         return RedirectResponse("/consent?next=/hq", status_code=302)
-    return templates.TemplateResponse(request, "hq.html", _ctx(request, user, "hq", "인사행정 대시보드"))
+    # ZERO-LEAK UI: 역할(티어)에 허용된 탭만 서버 템플릿에서 렌더링한다.
+    tabs = rules.tabs_for(user["tier"])
+    tab_keys = [t["key"] for t in tabs]
+    default_tab = "overview" if "overview" in tab_keys else (tab_keys[0] if tab_keys else "myinfo")
+    return templates.TemplateResponse(
+        request, "hq.html",
+        _ctx(request, user, "hq", "인사행정 대시보드",
+             hq_tabs=tabs, tab_keys=tab_keys, default_tab=default_tab,
+             is_local_account=(user.get("auth_type") == "local")),
+    )
 
 
 @router.get("/healthz")

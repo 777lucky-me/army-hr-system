@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import seed_data
+from . import passwords, rules, seed_data
 from .config import settings
 
 KST = timezone(timedelta(hours=9))
@@ -252,9 +253,87 @@ def init_db() -> None:
                 (seed_data.SEED_VERSION,),
             )
         _sync_env_role_mappings(conn)
+        _sync_admin_account(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def _sync_admin_account(conn: sqlite3.Connection) -> None:
+    """총관리자 전용 로컬 계정(玄雪 · j.fxz)을 환경변수 설정으로 생성·동기화한다.
+
+    · ADMIN_LOGIN_ID (기본 ggcro101) / ADMIN_PASSWORD / ADMIN_PASSWORD_HASH
+    · member 玄雪 계정(id=1)에 연결된 admin 티어 로컬 계정, 약관 동의 자동 완료
+    · 비밀번호 평문은 절대 코드에 저장하지 않으며, 해시(pbkdf2_sha256$)만 DB에 저장
+    · 둘 다 없으면 계정은 잠긴(비밀번호 없음) 상태로 두고 경고만 출력 — 누구도 빈 비번으로 못 들어감
+    """
+    login_id = (settings.ADMIN_LOGIN_ID or "ggcro101").strip()
+    env_pw = settings.ADMIN_PASSWORD or ""
+    env_hash = (settings.ADMIN_PASSWORD_HASH or "").strip()
+
+    member = conn.execute(
+        "SELECT id FROM members WHERE discord_handle = 'j.fxz' OR display_name LIKE '玄雪%' ORDER BY id LIMIT 1"
+    ).fetchone()
+    member_id = member["id"] if member is not None else 1
+
+    now = now_utc_iso()
+    local_discord_id = "local:" + login_id
+    row = conn.execute("SELECT * FROM users WHERE discord_id = ?", (local_discord_id,)).fetchone()
+    stored_hash = row["password_hash"] if row is not None else None
+
+    desired_hash: str | None = stored_hash
+    fp_row = conn.execute("SELECT value FROM meta WHERE key = 'admin_password_fp'").fetchone()
+    prev_fp = fp_row["value"] if fp_row is not None else None
+    new_fp: str | None = None
+
+    if env_hash:
+        if passwords.is_valid_hash(env_hash):
+            desired_hash = env_hash
+        else:
+            print("[army-hr] 경고: ADMIN_PASSWORD_HASH 형식이 올바르지 않습니다 "
+                  "(pbkdf2_sha256$iter$salt$hash 형식이어야 함) — 무시합니다.", file=sys.stderr)
+    elif env_pw:
+        fp = passwords.password_fingerprint(env_pw)
+        if stored_hash is None or prev_fp != fp:
+            desired_hash = passwords.hash_password(env_pw)
+            new_fp = fp
+        else:
+            # 환경변수 비밀번호가 그대로면, 화면에서 변경한 비밀번호를 유지한다.
+            desired_hash = stored_hash
+    else:
+        if not stored_hash:
+            print("[army-hr] 경고: ADMIN_PASSWORD / ADMIN_PASSWORD_HASH 가 설정되지 않아 "
+                  f"총관리자 로컬 계정({login_id})이 잠긴 상태입니다. "
+                  "Render → Environment 에 ADMIN_PASSWORD 를 설정하십시오.", file=sys.stderr)
+
+    if row is None:
+        conn.execute(
+            "INSERT INTO users(discord_id, username, global_name, avatar, guild_nick, in_guild, guild_roles, tier, "
+            "linked_member_id, auth_type, password_hash, consented_at, consent_version, is_demo, created_at, last_login_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                local_discord_id, login_id, "玄雪", None, "玄雪", 1, "[]", "admin",
+                member_id, "local", desired_hash, now, rules.CONSENT_VERSION, 0, now, None,
+            ),
+        )
+    else:
+        consent_at = row["consented_at"] or now
+        conn.execute(
+            "UPDATE users SET username=?, global_name=?, guild_nick=?, in_guild=1, tier='admin', linked_member_id=?, "
+            "auth_type='local', password_hash=?, consented_at=?, consent_version=?, is_demo=0 WHERE id=?",
+            (login_id, "玄雪", "玄雪", member_id, desired_hash, consent_at, rules.CONSENT_VERSION, row["id"]),
+        )
+        # 같은 아이디로 잘못 만들어진 중복 로컬 계정이 있으면 정리(이 계정으로 통일)
+        conn.execute(
+            "DELETE FROM users WHERE id != ? AND auth_type='local' AND lower(username) = lower(?)",
+            (row["id"], login_id),
+        )
+    if new_fp:
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES('admin_password_fp', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (new_fp,),
+        )
 
 
 def _sync_env_role_mappings(conn: sqlite3.Connection) -> None:

@@ -28,7 +28,7 @@
     btn.setAttribute("aria-label", muted ? "효과음 켜기" : "효과음 끄기");
     btn.setAttribute("title", muted ? "효과음 켜기" : "효과음 끄기");
     var icon = btn.querySelector(".sfx-icon");
-    if (icon) icon.textContent = muted ? "🔇" : "🔊";
+    if (icon) icon.textContent = muted ? "효과음 꺼짐" : "효과음";
     btn.classList.toggle("is-muted", muted);
   }
 
