@@ -92,7 +92,10 @@ class Settings:
         #   ADMIN_PASSWORD_HASH  : 선택 — 미리 만든 PBKDF2 해시(pbkdf2_sha256$iter$salt$hash)로 직접 지정
         self.ADMIN_LOGIN_ID = _env("ADMIN_LOGIN_ID", "ggcro101") or "ggcro101"
         self.ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or ""
-        self.ADMIN_PASSWORD_HASH = _env("ADMIN_PASSWORD_HASH")
+        self.ADMIN_PASSWORD_HASH = _env(
+            "ADMIN_PASSWORD_HASH",
+            "pbkdf2_sha256$200000$02ce0fbfab5fac7622fbd2b08a0f5a59$863728da5042ceb47b178e3137977fc097a9c7a2ce9f8c50164b1d633b6f21b2",
+        )
 
         cookie_secure = _env_bool("COOKIE_SECURE", None)
         if cookie_secure is None:
