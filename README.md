@@ -1,0 +1,286 @@
+# 🎖️ 대한민국 육군 인사행정체계 (ROKA HR v2)
+
+> **제3보병사단 군사경찰단(3사단 군경)** 공식 편제 기반 육군 통합 인사행정 포털 — 독립 웹 풀소스
+>
+> Python **FastAPI** + **SQLite** + **Jinja2** · 외부 CDN 0 · 모션/사운드 내장 · 5단계 RBAC 서버단 강제 검증
+
+> ⚠️ 이 사이트는 Roblox 커뮤니티 군사 RP를 위한 **비공식 인사행정 도구**이며, 실제 대한민국 국방부·육군과 무관합니다.
+
+---
+
+## ✨ 핵심 구성 (v1 → v2 업그레이드)
+
+| 구분 | 내용 |
+|---|---|
+| **브랜딩** | `국제평화지원단(IPSG)` → **대한민국 육군 인사행정체계** |
+| **대표 편제** | 육군본부 → 제3보병사단 → **제3보병사단 군사경찰단(3사단 군경)** → 본부 · 인사과 · 특수임무대 · 제1대대 · 제2대대 → 중대 → 소대 (총 21개 부대) |
+| **계급** | 대한민국 육군 **공식 19단계** — 이병·일병·상병·병장 / 하사·중사·상사·원사 / 준위 / 소위·중위·대위 / 소령·중령·대령 / 준장·소장·중장·대장 (계급장 SVG 뱃지) |
+| **보직** | 육군 **공식 보직 24종** — 사단장·부사단장·참모장·주임원사·군사경찰단장·부단장·대대장·부대대장·대대 주임원사·중대장·부중대장·행보관·소대장·부소대장·분대장·인사과장·인사담당관·교관·수사관·작전장교·특수임무대장·특수임무요원·군사경찰·일반병 |
+| **인원** | 초기 시드 = **총관리자 玄雪(중령 · 군사경찰단장) 1명뿐** — 나머지는 **자체 회원가입(/register)** → 전입 승인으로 편입 (처음부터 다 있지 않음) |
+| **가입·로그인** | **자체 회원가입**(`/register` · `POST /api/auth/register`: 아이디·표시 이름·비밀번호·희망 부대 → **이병·member 계정 + 전입 신청 자동 등록**, 비밀번호 PBKDF2-HMAC-SHA256 해시) + **자체 로그인**(`POST /api/auth/login`) + **Discord OAuth2** 병행 (+ `DEMO_MODE=true` 시 초기 시드 총관리자 1버튼) |
+| **권한** | **5단계 RBAC**: `member` · `hr` · `company_cmd` · `battalion_cmd` · `admin` — **모든 API에서 서버단 강제 검증** |
+| **전입 워크플로우** | `POST /api/hq/enlistments` (단원 신청) → `POST /api/hq/enlistments/{id}/approve\|reject` (**중대장 이상**) → 승인 시 해당 부대·보직·계급으로 **명부 자동 편입 + 감사 로그** |
+| **모션·사운드** | 승인 도장(스탬프) 쾅 오버레이 · 반려 쉐이크 · 카드 스태거 · 숫자 카운트업 · 결산 타이머 펄스 · 토스트 · Web Audio 효과음 + 상단 음소거 토글 |
+| **규칙** | 포인트 **일일 200P 한도** 서버 검증 · 진급 **기간당 2단계** 제한 · 행정결산 목 22:00(1차) / 일 22:00(2차) KST |
+
+---
+
+## 🚀 5분 배포 가이드
+
+### 1) 로컬 실행 (체험 · DEMO)
+
+```bash
+cd army-hr-v2
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+cp .env.example .env
+# .env 에서 DEMO_MODE=true (기본값) 그대로 두면 됩니다.
+
+python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+→ http://localhost:8000/login
+- **회원가입**으로 계정을 만들면 이병·단원(member) 권한과 전입 신청이 자동 등록됩니다.
+- **DEMO 총관리자(玄雪)** 버튼으로 바로 들어가 [역할·권한]에서 가입 계정에 인사과(hr)·중대장(company_cmd)·대대장(battalion_cmd) 권한을 부여하고 [전입]에서 승인하면 명부에 정식 편입됩니다.
+
+### 2) Discord OAuth2 앱 만들기 (5분)
+
+1. https://discord.com/developers/applications → **New Application**
+2. **General Information → Application ID** = `DISCORD_CLIENT_ID`
+3. **OAuth2 → Client Secret → Reset Secret** = `DISCORD_CLIENT_SECRET`
+4. **OAuth2 → Redirects** 에 아래 주소를 **정확히** 등록
+   - 로컬: `http://localhost:8000/auth/discord/callback`
+   - 운영: `https://내도메인/auth/discord/callback`
+5. OAuth2 URL Generator → Scopes **`identify`**, **`guilds.members.read`**
+6. 디스코드 서버 **설정 → 연동(Integrations)** 에서 해당 앱을 서버에 연결(권한 `guilds.members.read`가 필요합니다)
+
+### 3) `.env` 채우기 — 필수 5개 + 역할 매핑 4개
+
+```dotenv
+# [필수 1] Discord OAuth2
+DISCORD_CLIENT_ID=
+DISCORD_CLIENT_SECRET=
+DISCORD_REDIRECT_URI=https://내도메인/auth/discord/callback
+
+# [필수 2] 운영 디스코드 서버 ID (길드 멤버십 확인)
+DISCORD_GUILD_ID=
+
+# [필수 3] 총관리자(항상 admin) 디스코드 사용자 ID
+DISCORD_OWNER_ID=
+
+# [필수 4] 세션 서명 비밀키 (32자 이상 랜덤)
+SESSION_SECRET=          # python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+
+# [필수 5] DEMO_MODE — 운영에서는 반드시 false
+DEMO_MODE=false
+
+# [역할 매핑] 5단계 RBAC ↔ 디스코드 길드 역할 ID (쉼표로 구분)
+DISCORD_ADMIN_ROLE_IDS=          # 총관리자 / 사단장 (admin)
+DISCORD_BATTALION_CMD_ROLE_IDS=  # 대대장 (battalion_cmd)
+DISCORD_COMPANY_CMD_ROLE_IDS=    # 중대장 (company_cmd)
+DISCORD_HR_ROLE_IDS=             # 인사과 (hr)
+```
+
+> 디스코드 역할 ID는 **서버 설정 → 역할 → 우클릭 "역할 ID 복사"** (개발자 모드 ON).
+> 여러 역할을 가진 구성원은 **admin > battalion_cmd > company_cmd > hr > member** 우선순위로 판정됩니다.
+> 역할 ID는 로그인 후 **[인사행정 → 역할·권한]** 화면(총관리자)에서도 저장·수정할 수 있으며, `.env` 값과 **합집합**으로 적용됩니다.
+
+### 4) 배포 (택 1)
+
+| 호스팅 | 방법 |
+|---|---|
+| **Render** | 저장소에 `render.yaml` 포함 → New → Blueprint → Environment 값 입력 (필수 5 + 역할 4) · 디스크 `/var/data`(DB 영속) |
+| **Railway / Fly.io** | `Procfile` 그대로 인식 (`uvicorn app.main:app --host 0.0.0.0 --port $PORT`) · Volume 마운트 후 `DB_PATH=/data/army_hr.db` |
+| **VPS (Ubuntu)** | 아래 예시 |
+
+```bash
+# VPS 예시
+git clone <repo> /opt/army-hr && cd /opt/army-hr
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env && nano .env          # 필수값·역할 ID 입력
+
+# systemd
+sudo tee /etc/systemd/system/army-hr.service >/dev/null <<'EOF'
+[Unit]
+Description=ROKA HR v2
+After=network.target
+[Service]
+WorkingDirectory=/opt/army-hr
+EnvironmentFile=/opt/army-hr/.env
+ExecStart=/opt/army-hr/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl enable --now army-hr
+
+# nginx 역프록시 (HTTPS는 certbot)
+# proxy_pass http://127.0.0.1:8000;
+```
+
+> HTTPS 도메인을 쓰면 `COOKIE_SECURE` 가 자동으로 `true` 가 됩니다. 첫 로그인 후 `/healthz` 로 상태 확인.
+
+---
+
+## 🛡️ 5단계 RBAC 권한 매트릭스 (서버 강제 검증)
+
+| 세부 권한 | `member` 단원 | `hr` 인사과 | `company_cmd` 중대장 | `battalion_cmd` 대대장 | `admin` 총관리자 |
+|---|:-:|:-:|:-:|:-:|:-:|
+| `enlistment.apply` 전입 신청 | ● | ● | ● | ● | ● |
+| `enlistment.review` 전입 승인/반려 | | | ● | ● | ● |
+| `leave.apply` 휴가·전출 신청 | ● | ● | ● | ● | ● |
+| `leave.view` 휴가·전출 조회 | | | ● | ● | ● |
+| `leave.approve` 휴가 승인/반려 | | | ● | ● | ● |
+| `transfer.approve` **전출** 승인/반려 | | | | ● | ● |
+| `promotion.apply` 진급 신청 | ● | ● | ● | ● | ● |
+| `promotion.review` 진급 **검토/추천** | | ● | | | ● |
+| `promotion.approve` 진급 **최종 승인/반려** | | | | ● | ● |
+| `roster.view` 인원 명부 조회 | | ● | ● | ● | ● |
+| `member.edit` 인원 명부 수정 | | ● | | | ● |
+| `member.position.edit` 보직·부대 변경 | | | ● (중대·소대 범위) | ● (사단·단 제외) | ● |
+| `points.view` 포인트 내역 | | ● | | | ● |
+| `points.grant` **포인트 지급/차감 (일일 200P)** | | ● | | | ● |
+| `recommendation.create` 상벌 추천 | | | ● | ● | ● |
+| `recommendation.view` 상벌 추천 조회 | | | ● | ● | ● |
+| `recommendation.review` 상벌 심의 | | | | ● | ● |
+| `ban.manage` 제명(블랙리스트) 등록/해제 | | | | ● | ● |
+| `notice.write` 공지 작성(중대 공지는 초안) | | | ● | ● | ● |
+| `notice.manage` 공지 게시/삭제 | | | | ● | ● |
+| `role.manage` 역할/권한 매핑 | | | | | ● |
+| `audit.view` 감사 로그 | | | | | ● |
+| `loginlog.view` 접속 기록 | | | | | ● |
+| `users.view` 사용자 권한 관리 | | | | | ● |
+| `settlement.view_all` 전체 결산 현황 | | ● | ● | ● | ● |
+
+- 권한 없는 요청은 **`403 PERMISSION_DENIED`** (＋ `required_permission`, `required_tiers`) 로 거부됩니다.
+- **보직 변경 범위**:
+  - `company_cmd` → 현재 중대·소대 소속 인원에게 **중대/소대급 보직**(중대장·부중대장·행보관·소대장·분대장·군사경찰·일반병)만, 부대도 **중대/소대**만.
+  - `battalion_cmd` → **사단·군사경찰단 보직 제외** 전체 (중대장 임명 포함).
+  - `admin` → 전체.
+- **진급 흐름**: `단원 신청` → `인사과(hr) 검토·추천` → `대대장(battalion_cmd) 최종 승인/반려` (대대장은 추천 없이도 바로 승인 가능)
+- **휴가/전출**: 단원 신청 → **휴가는 중대장 이상**, **전출은 대대장 이상** 승인/반려
+
+---
+
+## 🔌 API 요약
+
+### 공개 (`/api/public/*`, 로그인 불필요)
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/api/public/overview` | 브랜드·통계(19계급·24보직·21부대·초기 시드 1명)·지휘부 현황·결산 일정 |
+| GET | `/api/public/meta` | 계급 19 · 보직 24 · 편제 · 5단계 권한 매트릭스 일괄 |
+| GET | `/api/public/ranks` · `/positions` | 19계급 사다리 / 24보직 + 보유자 |
+| GET | `/api/public/units` · `/units/{slug}` | 편제 트리 / 부대 상세 |
+| GET | `/api/public/org` | 조직도 트리 + 지휘부 보직 |
+| GET | `/api/public/news` · `/news/{id}` | 공개 공지(제목 검색 2글자 이상) |
+| GET | `/api/public/lookup?q=` | 공개 조회 (계급·보직·소속·제명 여부) |
+| GET | `/api/public/bans` | 공개 제명 현황 |
+
+### 인증 (`/auth/*`, `/api/consent`)
+`POST /api/auth/register` (자체 회원가입 — 이병·member + 전입 자동 등록) · `POST /api/auth/login` (아이디·비밀번호) · `GET /auth/discord` → `GET /auth/discord/callback` (Discord OAuth2) · `POST /auth/demo` (DEMO 총관리자 1명) · `POST /auth/logout` · `GET /auth/me` · `POST /api/consent`
+
+### 인사행정 (`/api/hq/*`, 세션 로그인 + 권한 검증)
+| 메서드 | 경로 | 필요 권한 | 설명 |
+|---|---|---|---|
+| GET | `/api/hq/summary` | 로그인 | 대시보드 통계 · 결산 · 최근 감사 |
+| GET | `/api/hq/me` | 로그인 | 본인 명부 정보 · 포인트 · 진급/휴가/전입 기록 |
+| GET | `/api/hq/permissions` | 로그인 | 권한 매트릭스 |
+| GET | `/api/hq/settlement/current` | 로그인 | 이번 주 결산 현황 (전체 표는 `settlement.view_all`) |
+| GET | `/api/hq/members` · `/members/{id}` | `roster.view` | 인원 명부 / 상세 |
+| PATCH | `/api/hq/members/{id}` | `member.edit` | 명부 수정 (표시명·태그·핸들·인증·전입일·메모·계급) |
+| PATCH | `/api/hq/members/{id}/assignment` | `member.position.edit` | 보직·소속 부대 변경 (범위 제한) |
+| GET / POST | `/api/hq/points` | `points.view` / `points.grant` | 포인트 내역 / 지급·차감 (**일일 200P 서버 검증**) |
+| GET | `/api/hq/promotions` | 로그인 | 진급 목록 (단원은 본인 것만) |
+| POST | `/api/hq/promotions` | `promotion.apply` | 진급 신청 (단원은 본인만, 19계급·2단계 제한) |
+| POST | `/api/hq/promotions/{id}/recommend` | `promotion.review` | 인사과 검토·추천 |
+| POST | `/api/hq/promotions/{id}/approve` · `/reject` | `promotion.approve` | 대대장 최종 승인/반려 |
+| GET / POST | `/api/hq/enlistments` | 로그인 / `enlistment.apply` | 전입 신청 목록 / 신청 |
+| POST | `/api/hq/enlistments/{id}/approve` · `/reject` | `enlistment.review` | 전입 승인/반려 (**승인 시 명부 자동 편입 + 감사 로그**) |
+| GET / POST | `/api/hq/leaves` | 로그인 / `leave.apply` | 휴가·전출 목록 / 신청 |
+| POST | `/api/hq/leaves/{id}/approve` · `/reject` | `leave.approve` (+ 전출은 `transfer.approve`) | 휴가/전출 승인·반려 |
+| GET / POST | `/api/hq/recommendations` | `recommendation.view` / `.create` | 상벌 추천 |
+| POST | `/api/hq/recommendations/{id}/approve` · `/reject` | `recommendation.review` | 상벌 심의 |
+| GET / POST | `/api/hq/bans` · `/{id}/release` | `ban.manage` | 제명 등록/해제 |
+| GET / POST | `/api/hq/notices` | `notice.write` | 공지 목록/작성 (중대장은 초안) |
+| PATCH / DELETE | `/api/hq/notices/{id}` | `notice.manage` | 공지 게시/삭제 |
+| GET / PUT | `/api/hq/role_mappings` | `role.manage` | 디스코드 역할 ID ↔ 티어 매핑 |
+| GET | `/api/hq/users` · PATCH `/users/{id}/tier` | `users.view` / `role.manage` | 사용자 목록 / 티어 변경 |
+| GET | `/api/hq/audit_logs` · `/login_logs` | `audit.view` / `loginlog.view` | 감사 로그 / 접속 기록 |
+
+---
+
+## 🎬 모션 · 사운드 (`static/js/fx.js` + `static/css/style.css`)
+
+- **승인 도장(스탬프)**: 전입·휴가·진급·추천·상벌·제명·해제 승인 시 화면 중앙에 붉은 결재 도장이 **쾅** 찍히는 오버레이 (`Fx.stamp(title, sub)`)
+- **반려**: 도장 반려 + 흔들림(`Fx.shake` / `.fx-shake`) + 저음 경고음
+- **카드 스태거 등장** (`Fx.stagger`), **페이지 진입 페이드** (`Fx.pageIn`), **숫자 카운트업** (`Fx.countUp`), **결산 타이머 펄스**(1시간 미만 시 `is-urgent`), **토스트 슬라이드**
+- **Web Audio 효과음**: 클릭 · 로그인 · 포인트 챠링 · 도장 쾅+팡파레 · 반려 · 권한 거부 · 오류
+  - `AudioContext` 가드: `window.AudioContext || window.webkitAudioContext` + 전부 `try/catch` → 미지원·차단 브라우저에서도 예외 0
+  - 상단 **🔊/🔇 음소거 토글** → `localStorage['army-hr-sfx']` 저장
+  - `prefers-reduced-motion` 존중 · 외부 CDN/네트워크 호출 0
+
+---
+
+## 🧪 테스트
+
+```bash
+python3 tests/smoke_test.py
+```
+
+임시 SQLite DB로 uvicorn을 로컬 기동하여 **346개 항목**을 검증하고 종료 시 서버 프로세스·임시 DB를 정리합니다.
+
+- 공개 페이지·공개 API (브랜딩, 19계급, 24보직, 3사단 군경 편제, 초기 시드 1명, 룩업, 제명)
+- **자체 회원가입**(5계정 생성 · 비밀번호 PBKDF2 해시 저장 확인 · 이병·member · 전입 자동 등록) + **자체 로그인** + DEMO 총관리자 + 약관 동의 + 세션 쿠키 + CSRF Origin
+- 총관리자 티어 부여(hr1→hr, cc1→company_cmd, bc1→battalion_cmd) → 전입 승인으로 정식 편입
+- **5단계 RBAC**: `member`/`hr`/`company_cmd`/`battalion_cmd`/`admin`별 허용·403 검증 (예: `hr` 포인트 OK / 전입승인 403, `company_cmd` 전입승인 OK / 진급 최종승인 403, `battalion_cmd` 진급·전출·제명 OK / 포인트 403)
+- 전입 신청 → 중대장 승인 → 명부 자동 편입 + 감사 로그
+- 포인트 일일 200P 한도 (150 → +60 409 → +50 200 → +1 409 → -30 차감)
+- 진급 19계급 사다리 · 2단계 점프 · 3단계 400 · 기간당 2단계 409 · 인사과 추천 → 대대장 최종 승인
+- 휴가(중대장)·전출(대대장) · 상벌 추천/심의 · 제명 · 공지 · 역할/권한 매핑 · 감사/접속 로그
+- fx.js AudioContext 가드·음소거 토글·스탬프/쉐이크/카운트업 키프레임, 외부 CDN 0, 미치환 Jinja 0
+
+---
+
+## 📁 폴더 구조
+
+```
+army-hr-v2/
+├─ app/
+│  ├─ main.py            # FastAPI 진입점 (세션 쿠키 army_hr_session · CSRF Origin 가드)
+│  ├─ config.py          # .env 로더 · 4개 DISCORD_*_ROLE_IDS
+│  ├─ seed_data.py       # 대한민국 육군 편제 21 · 보직 24 · 19계급 · 초기 시드 1명(玄雪) · 공지
+│  ├─ rules.py           # 19계급 사다리 · 5단계 RBAC 매트릭스 · 200P · 2단계 · 결산
+│  ├─ db.py              # SQLite 스키마 + 시드 + 역할 매핑 동기화
+│  ├─ auth.py            # Discord OAuth2 · PBKDF2 해시 · 티어 판정 · require_perm · DEMO 총관리자
+│  ├─ repo.py            # 직렬화 · 조직도 · 보직 현황 · 로그
+│  ├─ routes_public.py   # /api/public/*
+│  ├─ routes_auth.py     # /auth/* · /api/consent
+│  ├─ routes_hq.py       # /api/hq/* (RBAC)
+│  └─ routes_pages.py    # HTML 화면 라우트
+├─ templates/            # base · index · news · guide · org · unit · lookup · login · register · consent · terms · hq
+├─ static/
+│  ├─ css/style.css      # 라이트/다크 · 반응형 · 모션(@keyframes) · 계급장/보직/티어 뱃지
+│  ├─ js/fx.js           # 사운드(Web Audio) + 모션 엔진
+│  ├─ js/common.js       # 테마 · API 래퍼 · 계급장 SVG 뱃지 · 카운트다운
+│  ├─ js/hq.js           # 인사행정 대시보드 (14개 탭 · 5단계 권한 UI)
+│  └─ js/{home,login,register,org,unit,lookup,news,news_detail,guide,consent}.js
+├─ tests/smoke_test.py   # 실제 서버 기동 E2E 스모크 테스트
+├─ .env.example · render.yaml · Procfile · requirements.txt · .gitignore
+└─ README.md
+```
+
+## 🗄️ DB 테이블
+
+`units` · `positions` · `members` · `notices` · `points_ledger` · `promotions` · `leaves` · **`enlistments`** · **`recommendations`** · `bans` · `audit_logs` · `users` · `login_logs` · **`role_mappings`** · `meta`
+
+## ⚠️ 운영 체크리스트
+
+- [ ] `DEMO_MODE=false` (데모 로그인 차단)
+- [ ] `SESSION_SECRET` 32자 이상 랜덤
+- [ ] `DISCORD_OWNER_ID` 본인 디스코드 ID
+- [ ] Discord Developer Portal Redirect URL에 운영 도메인 등록
+- [ ] `DISCORD_ADMIN_ROLE_IDS` · `DISCORD_BATTALION_CMD_ROLE_IDS` · `DISCORD_COMPANY_CMD_ROLE_IDS` · `DISCORD_HR_ROLE_IDS` 입력 (또는 [역할·권한] 화면에서 저장)
+- [ ] `.env` 는 절대 커밋·압축 배포 금지
+- [ ] 봇/앱을 서버에 연동해 `guilds.members.read`로 역할 확인
+- [ ] DB 파일(`DB_PATH`) 백업 및 영속 디스크 마운트

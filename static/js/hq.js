@@ -1,0 +1,1470 @@
+/* ════════════════════════════════════════════════════════════════════
+   대한민국 육군 인사행정체계 v2 — 인사행정 대시보드 (/hq)
+   5단계 RBAC: member · hr · company_cmd · battalion_cmd · admin
+   ════════════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+  var A = window.AHR;
+  var Fx = window.Fx;
+  var esc = A.esc;
+
+  var me = window.AHR_USER || {};
+  var perms = {};
+  var state = {
+    meta: null,
+    members: null,
+    self: null,
+    selfLoaded: false,
+    activeTab: "overview",
+    cdTimer: null,
+    summary: null,
+    promoMeta: null,
+    leaveMeta: null,
+    rolesData: null
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function has(p) { return !!perms[p]; }
+  function setPerms() {
+    perms = {};
+    (me.permissions || []).forEach(function (p) { perms[p] = true; });
+  }
+  function handleErr(err) {
+    if (err && (err.status === 401 || err.code === "AUTH_REQUIRED")) {
+      location.href = "/login?next=/hq";
+      return;
+    }
+    if (err && err.code === "PERMISSION_DENIED") {
+      if (Fx) Fx.denied(err.message);
+      return;
+    }
+    if (Fx) Fx.play("error");
+    A.toast((err && err.message) || "요청 처리 중 오류가 발생했습니다.", "error");
+  }
+  function todayKST() {
+    var k = new Date(Date.now() + 9 * 3600 * 1000);
+    return k.getUTCFullYear() + "-" + A.pad2(k.getUTCMonth() + 1) + "-" + A.pad2(k.getUTCDate());
+  }
+  function findMember(id) {
+    if (!state.members) return null;
+    for (var i = 0; i < state.members.length; i++) {
+      if (Number(state.members[i].id) === Number(id)) return state.members[i];
+    }
+    return null;
+  }
+  function findSelf() {
+    return state.self && state.self.id ? state.self : null;
+  }
+  function candidateMembers() {
+    if (has("roster.view")) return state.members || [];
+    var s = findSelf();
+    if (!s) return [];
+    return [{
+      id: s.id, display_name: s.display_name, server_tag: s.server_tag, rank: s.rank, rank_info: s.rank_info,
+      position: s.position, unit: s.unit,
+      points: s.points, period_steps_used: (s.period && s.period.steps_used) || 0
+    }];
+  }
+  function rankLabel(r) { return r ? A.rankBadge(r, { noName: false }) : '<span class="chip chip-muted">미부여</span>'; }
+
+  // ══════════════════════════════════════════════════════════════════
+  // 메타 로딩 · 공용 셀렉트
+  // ══════════════════════════════════════════════════════════════════
+  function loadMeta() {
+    if (state.meta) return Promise.resolve(state.meta);
+    return A.api("/api/public/meta").then(function (data) {
+      state.meta = data;
+      fillMetaSelects();
+      return data;
+    });
+  }
+
+  function optionsFrom(list, labelFn, keepValue, blankLabel) {
+    var html = blankLabel !== undefined ? '<option value="">' + esc(blankLabel) + "</option>" : "";
+    html += list.map(function (x) {
+      return '<option value="' + esc(x.value) + '">' + esc(labelFn(x)) + "</option>";
+    }).join("");
+    return { html: html, keep: keepValue };
+  }
+
+  function fillMetaSelects() {
+    var m = state.meta;
+    if (!m) return;
+    // 계급 (19)
+    var rankOpts = m.rank_ladder.map(function (r) { return '<option value="' + esc(r) + '">' + esc(r) + "</option>"; }).join("");
+    if ($("enlistRank")) { $("enlistRank").innerHTML = rankOpts; $("enlistRank").value = "이병"; }
+    // 부대 (루트 제외)
+    var units = m.units.filter(function (u) { return u.kind !== "root"; });
+    if ($("enlistUnit")) {
+      $("enlistUnit").innerHTML = units.map(function (u) {
+        return '<option value="' + u.id + '">' + esc(u.name) + " (" + esc(u.kind_label) + ")</option>";
+      }).join("");
+    }
+    if ($("memberUnitFilter")) {
+      $("memberUnitFilter").innerHTML = '<option value="">전체</option>' + units.map(function (u) {
+        return '<option value="' + u.id + '">' + esc(u.name) + "</option>";
+      }).join("");
+    }
+    if ($("enlistPosition")) {
+      $("enlistPosition").innerHTML = m.positions.map(function (p) {
+        return '<option value="' + p.id + '">' + esc(p.name) + " (" + esc(p.scope_label) + ")</option>";
+      }).join("");
+    }
+    if ($("pointsCategory")) {
+      $("pointsCategory").innerHTML = m.rules.point_categories.map(function (c) {
+        return '<option value="' + esc(c) + '">' + esc(c) + "</option>";
+      }).join("");
+    }
+    if ($("noticeCategory")) {
+      $("noticeCategory").innerHTML = m.rules.notice_categories.map(function (c) {
+        return '<option value="' + esc(c) + '">' + esc(c) + "</option>";
+      }).join("");
+    }
+  }
+
+  function fillMemberSelect(select, blankLabel) {
+    if (!select) return;
+    var keep = select.value;
+    var list = candidateMembers();
+    var html = blankLabel !== undefined ? '<option value="">' + esc(blankLabel) + "</option>" : "";
+    html += list.map(function (mb) {
+      var extra = [];
+      if (mb.rank) extra.push(mb.rank);
+      if (mb.position && mb.position.name) extra.push(mb.position.name);
+      return '<option value="' + mb.id + '">' + esc(mb.display_name) + (extra.length ? " · " + esc(extra.join(" · ")) : "") + "</option>";
+    }).join("");
+    select.innerHTML = html;
+    if (keep && select.querySelector('option[value="' + keep + '"]')) select.value = keep;
+    else if (list.length && !blankLabel) select.value = list[0].id;
+  }
+
+  function fillAllMemberSelects() {
+    fillMemberSelect($("promoMember"));
+    fillMemberSelect($("leaveMember"));
+    fillMemberSelect($("pointsMember"));
+    fillMemberSelect($("pointsFilter"), "전체 인원");
+    fillMemberSelect($("recMember"));
+    fillMemberSelect($("banMember"), "직접 입력");
+  }
+
+  function loadMembersCache(force) {
+    if (!has("roster.view")) return Promise.resolve([]);
+    if (state.members && !force) return Promise.resolve(state.members);
+    return A.api("/api/hq/members").then(function (data) {
+      state.members = data.items || [];
+      fillAllMemberSelects();
+      return state.members;
+    });
+  }
+
+  function ensureSelf(force) {
+    if (state.selfLoaded && !force) return Promise.resolve(state.self);
+    return A.api("/api/hq/me").then(function (data) {
+      state.self = data.self && data.self.id ? data.self : null;
+      state.selfLoaded = true;
+      fillAllMemberSelects();
+      return state.self;
+    });
+  }
+
+  function ensureDataForSelects() {
+    return Promise.all([loadMeta(), has("roster.view") ? loadMembersCache(true) : ensureSelf()]).then(function () {
+      fillAllMemberSelects();
+    });
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // 권한 UI · 탭 전환
+  // ══════════════════════════════════════════════════════════════════
+  function applyPermissions() {
+    Array.prototype.forEach.call(document.querySelectorAll("#hqNav button[data-perm]"), function (btn) {
+      var p = btn.getAttribute("data-perm");
+      if (!has(p)) btn.hidden = true;
+    });
+    var desc = "";
+    (state.tiers || []).forEach(function (t) { if (t.tier === me.tier) desc = t.description; });
+    $("hqRoleNoteTitle").textContent = "현재 권한 · " + (me.tier_label || me.tier);
+    $("hqRoleNoteText").textContent = desc || "로그인되었습니다.";
+    var nb = $("hqRoleNote");
+    nb.classList.toggle("callout-info", me.tier !== "member");
+    nb.classList.toggle("callout-gold", me.tier === "member");
+    if (!has("notice.manage")) $("noticePublished").disabled = true;
+    if (me.tier !== "admin" && has("role.manage")) { /* admin only가 role.manage 를 가짐 */ }
+  }
+
+  var navBtns = Array.prototype.slice.call(document.querySelectorAll("#hqNav button"));
+  function tabAllowed(tab) {
+    var btn = navBtns.filter(function (b) { return b.getAttribute("data-tab") === tab; })[0];
+    return !!(btn && !btn.hidden);
+  }
+  function switchTab(tab) {
+    if (!tabAllowed(tab)) tab = "overview";
+    state.activeTab = tab;
+    navBtns.forEach(function (b) { b.classList.toggle("is-active", b.getAttribute("data-tab") === tab); });
+    Array.prototype.forEach.call(document.querySelectorAll(".hq-panel"), function (p) {
+      p.hidden = p.id !== "panel-" + tab;
+    });
+    try { history.replaceState(null, "", tab === "overview" ? location.pathname : "#" + tab); } catch (e) {}
+    var panel = $("panel-" + tab);
+    if (panel) {
+      panel.classList.remove("fx-page-in");
+      void panel.offsetWidth;
+      panel.classList.add("fx-page-in");
+    }
+    loadTab(tab);
+  }
+  function loadTab(tab) {
+    switch (tab) {
+      case "overview": loadSummary(); break;
+      case "myinfo": loadMyInfo(); break;
+      case "settlement": loadSettlement(); break;
+      case "enlistments": ensureDataForSelects().then(prefillEnlistForm).then(loadEnlistments).catch(handleErr); break;
+      case "promotions": ensureDataForSelects().then(initPromotionsTab).catch(handleErr); break;
+      case "leaves": ensureDataForSelects().then(initLeavesTab).catch(handleErr); break;
+      case "members": loadMeta().then(function () { return loadMembersCache(true); }).then(function () { renderMembersTable(); }).catch(handleErr); break;
+      case "points": ensureDataForSelects().then(initPointsTab).catch(handleErr); break;
+      case "recommendations": ensureDataForSelects().then(initRecTab).catch(handleErr); break;
+      case "bans": ensureDataForSelects().then(initBansTab).catch(handleErr); break;
+      case "notices": loadMeta().then(loadNotices).catch(handleErr); break;
+      case "roles": loadRolesTab(); break;
+      case "audit": loadAudit(); break;
+      case "loginlogs": loadLoginLogs(); break;
+    }
+  }
+  navBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (btn.hidden) return;
+      switchTab(btn.getAttribute("data-tab"));
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 개요
+  // ══════════════════════════════════════════════════════════════════
+  function ovStat(label, value, unit, sub, accent) {
+    return '<div class="stat ' + (accent || "") + '"><div class="stat-label">' + esc(label) + "</div>" +
+      '<div class="stat-value"><span data-count="' + Number(value) + '" data-suffix="' + esc(unit || "") + '">0</span>' +
+      (unit ? "<small>" + esc(unit) + "</small>" : "") + "</div>" +
+      (sub ? '<div class="stat-sub">' + sub + "</div>" : "") + "</div>";
+  }
+  function runCountUps(root) {
+    if (!root || !Fx) return;
+    Array.prototype.forEach.call(root.querySelectorAll("[data-count]"), function (el) {
+      Fx.countUp(el, Number(el.getAttribute("data-count")), { suffix: "", duration: 650 });
+    });
+  }
+
+  function loadSummary() {
+    return A.api("/api/hq/summary").then(function (data) {
+      state.summary = data;
+      var s = data.stats;
+      var root = $("ovStats");
+      root.innerHTML =
+        ovStat("총 인원", s.members_total, "명", "전입 대기 " + s.members_pending + " · 재적 " + s.members_active + " · 휴가 " + s.members_vacation + " · 전출 " + s.members_transferred + " · 제명 " + s.members_banned, "") +
+        ovStat("대기 전입 신청", s.pending_enlistments, "건", "중대장 이상 승인 대기", "accent-navy") +
+        ovStat("대기 진급 신청", s.pending_promotions, "건", "인사과 추천 · 대대장 승인 대기", "accent-navy") +
+        ovStat("대기 휴가·전출", s.pending_leaves, "건", "중대장(휴가) · 대대장(전출) 승인 대기", "accent-navy") +
+        ovStat("오늘 지급 포인트", s.points_granted_today, "P", "기록 " + s.points_entries_today + "건 · 1인 한도 200P", "accent-ok");
+      runCountUps(root);
+
+      var bE = $("badgeEnlistments"), bP = $("badgePromotions"), bL = $("badgeLeaves");
+      if (bE) { bE.hidden = !s.pending_enlistments; bE.textContent = s.pending_enlistments; }
+      if (bP) { bP.hidden = !s.pending_promotions; bP.textContent = s.pending_promotions; }
+      if (bL) { bL.hidden = !s.pending_leaves; bL.textContent = s.pending_leaves; }
+
+      var st = data.settlement;
+      var next = st.next_settlement;
+      $("ovPeriodChip").textContent = "기간 " + st.period_id + " · " + st.phase_label;
+      $("hqNextChip").textContent = next ? "다음 결산 · " + next.label + " · " + A.settleDateLabel(next) : "예정된 결산 없음";
+      if (next) {
+        $("ovCdTitle").textContent = next.label + " · " + A.settleDateLabel(next);
+        $("ovCdAt").textContent = "결산 시각: " + A.fmtKST(next.at) + " KST";
+        if (state.cdTimer) clearInterval(state.cdTimer);
+        state.cdTimer = A.startCountdown($("ovCdCells"), next.at, function () { setTimeout(loadSummary, 1500); });
+      }
+      $("ovSchedule").innerHTML = (st.upcoming || []).map(function (x) {
+        var dday = x.d_day === 0 ? "오늘" : "D-" + x.d_day;
+        return '<li class="' + (x.is_first ? "is-first" : "") + '"><span class="sch-date">' + esc(A.settleDateLabel(x)) +
+          '</span><span class="sch-label">' + esc(x.label) + '</span><span class="sch-dday">' + esc(dday) + "</span></li>";
+      }).join("");
+
+      var recentRoot = $("ovRecentAudit");
+      if (recentRoot) {
+        if (!has("roster.view")) {
+          recentRoot.innerHTML = '<span class="muted small">최근 인사 활동은 인사과 이상만 볼 수 있습니다.</span>';
+        } else if (!data.recent_audit || !data.recent_audit.length) {
+          recentRoot.innerHTML = '<span class="muted small">최근 활동 기록이 없습니다.</span>';
+        } else {
+          recentRoot.innerHTML = data.recent_audit.map(function (a) {
+            var detail = a.detail || "";
+            if (detail.length > 90) detail = detail.slice(0, 90) + "…";
+            return '<div style="border-bottom: 1px dashed var(--line-2); padding-bottom: 8px;">' +
+              '<div class="row" style="justify-content: space-between; gap: 6px;"><span class="chip chip-info">' + esc(a.action) + "</span>" +
+              '<span class="small muted">' + esc(a.actor_name || "system") + " · " + esc(a.created_at_kst || A.fmtKST(a.created_at)) + "</span></div>" +
+              (detail ? '<div class="small muted mono" style="margin-top: 3px; word-break: break-all;">' + esc(detail) + "</div>" : "") + "</div>";
+          }).join("");
+        }
+      }
+    }).catch(handleErr);
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // 내 정보
+  // ══════════════════════════════════════════════════════════════════
+  function loadMyInfo() {
+    var root = $("myInfoRoot");
+    root.innerHTML = '<div class="empty"><strong>불러오는 중…</strong></div>';
+    A.api("/api/hq/me").then(function (data) {
+      state.self = data.self && data.self.id ? data.self : null;
+      state.selfLoaded = true;
+      var s = state.self;
+      var html = "";
+      html += '<div class="card" style="margin-bottom: 16px;"><div class="card-head"><h3>로그인 계정</h3>' +
+        '<span class="tier-chip tier-' + esc(me.tier) + '">' + esc(me.tier_label || me.tier) + "</span></div>" +
+        '<dl class="kv"><dt>표시명</dt><dd>' + esc(me.display_name) + '</dd><dt>디스코드</dt><dd>@' + esc(me.username) +
+        (me.is_demo ? " · DEMO" : "") + '</dd><dt>서버 구성원</dt><dd>' + (me.in_guild ? "예" : "아니오") +
+        '</dd><dt>권한</dt><dd>' + esc(me.tier_label || me.tier) + " (" + esc(me.tier) + ")</dd></dl></div>";
+
+      if (!s) {
+        html += '<div class="callout callout-gold" style="margin-bottom: 16px;"><strong>명부에 연결된 인원이 없습니다.</strong> — ' +
+          '먼저 <a href="#enlistments" id="myGoEnlist">전입 신청</a>을 하거나 관리자에게 계정 연결을 요청하세요.</div>';
+        root.innerHTML = html;
+        var go = $("myGoEnlist");
+        if (go) go.addEventListener("click", function (ev) { ev.preventDefault(); switchTab("enlistments"); });
+        return;
+      }
+
+      var p = s.points;
+      var meterPct = Math.min(100, Math.round(p.today_granted / p.daily_limit * 100));
+      html += '<div class="card" style="margin-bottom: 16px;">' +
+        '<div class="card-head"><h3>' + esc(s.display_name) + (s.server_tag ? ' <span class="chip chip-navy">' + esc(s.server_tag) + "</span>" : "") + " " + A.statusChip(s.status, "member") + "</h3>" +
+        rankLabel(s.rank) + "</div>" +
+        '<div class="card-head" style="margin-bottom: 8px; gap: 8px;">' + A.positionChip(s.position) +
+        '<span class="small muted">' + esc(s.unit_path || "부대 미배속") + "</span></div>" +
+        '<div class="stat-grid cols-3" style="margin-top: 10px;">' +
+        '<div class="stat"><div class="stat-label">보유 포인트</div><div class="stat-value"><span data-count="' + p.total + '">0</span><small>P</small></div><div class="stat-sub">누적 합계</div></div>' +
+        '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + p.today_granted + "<small>/ " + p.daily_limit + 'P</small></div><div class="meter"><span style="width:' + meterPct + '%"></span></div></div>' +
+        '<div class="stat accent-navy"><div class="stat-label">이번 기간 진급 단계</div><div class="stat-value">' + s.period.steps_used + "<small>/ " + s.period.max_steps + '단계</small></div><div class="stat-sub">' + esc(s.period.period_id) + "</div></div>" +
+        "</div>" +
+        '<div class="btn-row" style="margin-top: 14px;">' +
+        '<button class="btn btn-sm btn-outline" type="button" data-go="enlistments">📥 전입 신청</button>' +
+        '<button class="btn btn-sm btn-outline" type="button" data-go="leaves">🗓️ 휴가·전출 신청</button>' +
+        '<button class="btn btn-sm btn-outline" type="button" data-go="promotions">🎖️ 진급 신청</button>' +
+        "</div></div>";
+      root.innerHTML = html;
+      runCountUps(root);
+
+      // 진급 / 휴가 / 전입 / 포인트 최근 기록
+      function listBlock(title, items, renderFn, emptyMsg) {
+        var body = items && items.length ? items.map(renderFn).join("") : '<div class="small muted">' + esc(emptyMsg) + "</div>";
+        return '<div class="card card-tight" style="margin-bottom: 12px;"><div class="card-head" style="margin-bottom: 6px;"><h3 style="font-size: 1rem;">' + esc(title) + "</h3></div>" + body + "</div>";
+      }
+      html += '<div class="grid-2">';
+      html += listBlock("진급 기록", s.promotions, function (x) {
+        return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
+          esc(x.from_rank) + " → " + esc(x.to_rank) + " (" + x.steps + "단계) · " + esc(x.period_id) + "</span>" + A.statusChip(x.status) + "</div>";
+      }, "진급 기록이 없습니다.");
+      html += listBlock("휴가 · 전출 기록", s.leaves, function (x) {
+        return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
+          esc(x.type) + " · " + esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "") + "</span>" + A.statusChip(x.status) + "</div>";
+      }, "휴가·전출 기록이 없습니다.");
+      html += listBlock("전입 신청 기록", s.enlistments, function (x) {
+        return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
+          (x.desired_unit_name ? esc(x.desired_unit_name) : "부대") + " · " + (x.desired_position_name ? esc(x.desired_position_name) : "") + " · " + esc(x.desired_rank || "") + "</span>" + A.statusChip(x.status) + "</div>";
+      }, "전입 신청 기록이 없습니다.");
+      html += listBlock("포인트 기록", s.points_ledger, function (x) {
+        return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
+          esc(x.reason) + " · " + esc(x.granted_by) + '</span><span class="' + (x.delta > 0 ? "delta-plus" : "delta-minus") + '">' + (x.delta > 0 ? "+" : "") + x.delta + "P</span></div>";
+      }, "포인트 기록이 없습니다.");
+      html += "</div>";
+      root.innerHTML = html;
+      Array.prototype.forEach.call(root.querySelectorAll("[data-go]"), function (btn) {
+        btn.addEventListener("click", function () { switchTab(btn.getAttribute("data-go")); });
+      });
+    }).catch(function (err) {
+      root.innerHTML = '<div class="error-box">' + esc(err.message) + "</div>";
+    });
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // 행정결산
+  // ══════════════════════════════════════════════════════════════════
+  function loadSettlement() {
+    var root = $("settlementContent");
+    root.innerHTML = '<div class="empty"><strong>불러오는 중…</strong></div>';
+    A.api("/api/hq/settlement/current").then(function (data) {
+      var st = data.settlement;
+      var p = data.period;
+      var t = p.totals;
+      var sch = (st.settlements || []).map(function (s) {
+        var stateChip = s.state === "passed" ? '<span class="chip chip-muted">완료</span>' : '<span class="chip chip-warn">예정</span>';
+        return '<div class="row" style="justify-content: space-between; border-bottom: 1px dashed var(--line-2); padding: 8px 0;">' +
+          "<div><strong>" + esc(s.label) + '</strong><div class="small muted">' + esc(A.settleDateLabel(s)) + " (" + esc(s.date) + ") · " + esc(s.at) + "</div></div>" + stateChip + "</div>";
+      }).join("");
+
+      var html = '<div class="grid-2">' +
+        '<div class="card"><div class="card-head"><h3>이번 기간</h3><span class="chip chip-gold">' + esc(p.period_id) + "</span></div>" +
+        '<dl class="kv">' +
+        "<dt>기간</dt><dd>" + esc(p.start_kst) + " ~ " + esc(p.end_kst) + " (KST)</dd>" +
+        "<dt>현재 단계</dt><dd>" + esc(st.phase_label) + "</dd>" +
+        "<dt>기간 포인트 지급</dt><dd>" + A.fmtNumber(t.points_granted) + "P</dd>" +
+        "<dt>진급 단계 사용</dt><dd>승인 " + t.steps_approved + "단계 · 대기 " + t.steps_pending + "단계</dd>" +
+        "<dt>대기 진급 신청</dt><dd>" + t.pending_requests + "건</dd>" +
+        "<dt>운영 규칙</dt><dd>일일 200P 한도 · 기간당 최대 2단계 진급 (19계급)</dd>" +
+        "</dl></div>" +
+        '<div class="card"><div class="card-head"><h3>이번 주 결산 일정</h3><span class="chip chip-gold">KST</span></div>' +
+        sch +
+        '<p class="small muted" style="margin-top: 10px;">행정결산 1차(진급)는 목요일 22:00, 2차는 일요일 22:00에 KST 기준으로 자동 계산됩니다.</p>' +
+        "</div></div>";
+
+      if (data.members && data.members.length) {
+        html += '<div class="card-head" style="margin-top: 18px;"><h3>인원별 기간 현황</h3><span class="small muted">기간(' + esc(p.period_id) + ")당 최대 " + data.members[0].max_steps + "단계</span></div>" +
+          '<div class="table-wrap"><table class="data"><thead><tr><th>인원</th><th>계급</th><th>보직</th><th>상태</th><th class="num">기간 포인트</th><th class="num">승인</th><th class="num">대기</th><th class="num">사용 / 한도</th><th class="num">잔여</th><th class="num">대기 신청</th></tr></thead><tbody>' +
+          data.members.map(function (m) {
+            var use = "";
+            for (var i = 0; i < m.max_steps; i++) use += i < m.steps_used ? "●" : "○";
+            return "<tr><td><strong>" + esc(m.display_name) + "</strong>" + (m.server_tag ? ' <span class="small muted">[' + esc(m.server_tag) + "]</span>" : "") + "</td>" +
+              "<td>" + rankLabel(m.rank) + "</td><td>" + esc(m.position_name || "—") + "</td><td>" + A.statusChip(m.status, "member") + "</td>" +
+              '<td class="num">' + A.fmtNumber(m.points_granted) + "P</td>" +
+              '<td class="num">' + m.steps_approved + '</td><td class="num">' + m.steps_pending + "</td>" +
+              '<td class="num"><span class="mono" style="letter-spacing: 2px;">' + use + "</span> " + m.steps_used + " / " + m.max_steps + "</td>" +
+              '<td class="num">' + m.steps_remaining + '</td><td class="num">' + m.pending_requests + "</td></tr>";
+          }).join("") + "</tbody></table></div>";
+      } else {
+        html += '<div class="callout callout-info" style="margin-top: 16px;">인원별 상세 현황은 <strong>인사과 이상</strong>만 볼 수 있습니다. <button class="btn btn-sm btn-outline" type="button" data-go="myinfo">내 정보 보기</button></div>';
+      }
+      root.innerHTML = html;
+      var go = root.querySelector("[data-go]");
+      if (go) go.addEventListener("click", function () { switchTab("myinfo"); });
+    }).catch(function (err) {
+      if (err.status === 401) return handleErr(err);
+      root.innerHTML = '<div class="error-box">' + esc(err.message) + "</div>";
+    });
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // 전입
+  // ══════════════════════════════════════════════════════════════════
+  function prefillEnlistForm() {
+    if ($("enlistName") && !$("enlistName").value) $("enlistName").value = me.display_name || "";
+    if ($("enlistHandle") && !$("enlistHandle").value && me.username && !me.is_demo) $("enlistHandle").value = me.username;
+  }
+
+  function loadEnlistments() {
+    return A.api("/api/hq/enlistments").then(function (data) {
+      $("enlistListInfo").textContent = "총 " + data.total + "건" + (data.can_review ? " · 중대장 이상 승인/반려 가능" : " · 승인은 중대장 이상");
+      var tbody = $("enlistTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="muted">전입 신청 기록이 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (x) {
+        var actions = "";
+        if (x.status === "pending") {
+          if (data.can_review) {
+            actions = '<div class="row-actions"><input type="text" data-note="' + x.id + '" placeholder="처리 메모(선택)">' +
+              '<button class="btn btn-sm btn-ok" data-approve="' + x.id + '" data-name="' + esc(x.applicant_name) + '">승인</button>' +
+              '<button class="btn btn-sm btn-danger" data-reject="' + x.id + '" data-name="' + esc(x.applicant_name) + '">반려</button></div>';
+          } else {
+            actions = '<span class="small muted"><span class="chip lock-chip">🔒 중대장 이상 승인</span></span>';
+          }
+        } else {
+          actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
+        }
+        return "<tr data-row=\"" + x.id + "\"><td>" + x.id + "</td><td><strong>" + esc(x.applicant_name) + "</strong>" +
+          (x.discord_handle ? '<div class="small muted">@' + esc(x.discord_handle) + "</div>" : "") + "</td>" +
+          "<td>" + esc(x.desired_unit_name || "—") + "</td><td>" + esc(x.desired_position_name || "—") + "</td>" +
+          "<td>" + esc(x.desired_rank || "—") + "</td><td>" + esc(x.note || "—") + "</td>" +
+          "<td>" + A.statusChip(x.status) + '</td><td class="small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
+      }).join("");
+      bindEnlistActions(tbody);
+    }).catch(function (err) {
+      $("enlistTable").innerHTML = '<tr><td colspan="9" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+
+  function bindEnlistActions(tbody) {
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-approve]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-approve");
+        var noteEl = tbody.querySelector('[data-note="' + id + '"]');
+        btn.disabled = true;
+        A.api("/api/hq/enlistments/" + id + "/approve", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function (res) {
+          if (Fx) Fx.stamp("승인", "전입 · " + res.member.display_name);
+          A.toast("전입을 승인했습니다 — " + res.member.display_name + " (" + (res.member.position ? res.member.position.name : "") + ", " + (res.member.rank || "") + ")", "ok");
+          loadEnlistments(); loadSummary();
+          if (has("roster.view")) loadMembersCache(true).catch(function () {});
+        }).catch(function (err) { btn.disabled = false; handleErr(err); });
+      });
+    });
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-reject]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-reject");
+        var name = btn.getAttribute("data-name") || "";
+        var noteEl = tbody.querySelector('[data-note="' + id + '"]');
+        btn.disabled = true;
+        A.api("/api/hq/enlistments/" + id + "/reject", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function () {
+          if (Fx) Fx.stamp("반려", "전입 · " + name, "reject");
+          A.toast("전입 신청을 반려했습니다.", "ok");
+          loadEnlistments(); loadSummary();
+        }).catch(function (err) { btn.disabled = false; handleErr(err); });
+      });
+    });
+  }
+
+  $("enlistForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var payload = {
+      applicant_name: $("enlistName").value.trim() || null,
+      discord_handle: $("enlistHandle").value.trim() || null,
+      desired_unit_id: Number($("enlistUnit").value),
+      desired_position_id: Number($("enlistPosition").value),
+      desired_rank: $("enlistRank").value || "이병",
+      note: $("enlistNote").value.trim() || null
+    };
+    if (!payload.desired_unit_id) return A.toast("희망 부대를 선택하세요.", "error");
+    if (!payload.desired_position_id) return A.toast("희망 보직을 선택하세요.", "error");
+    var btn = $("enlistSubmit");
+    btn.disabled = true;
+    A.api("/api/hq/enlistments", { method: "POST", body: payload }).then(function () {
+      btn.disabled = false;
+      if (Fx) Fx.play("point");
+      A.toast("전입 신청을 접수했습니다. 중대장 이상의 승인을 기다려 주세요.", "ok");
+      $("enlistNote").value = "";
+      loadEnlistments(); loadSummary();
+      ensureSelf(true).catch(function () {});
+    }).catch(function (err) { btn.disabled = false; handleErr(err); });
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 진급
+  // ══════════════════════════════════════════════════════════════════
+  function initPromotionsTab() {
+    fillAllMemberSelects();
+    syncPromoMember();
+    loadPromotions();
+  }
+  function promoMemberObj() {
+    var id = $("promoMember").value;
+    var m = findMember(id);
+    if (m) return m;
+    var cands = candidateMembers();
+    for (var i = 0; i < cands.length; i++) if (Number(cands[i].id) === Number(id)) return cands[i];
+    return null;
+  }
+  function syncPromoMember() {
+    var mb = promoMemberObj();
+    var fromEl = $("promoFromBadge");
+    if (!mb) { fromEl.innerHTML = '<span class="muted small">대상 인원을 선택하세요</span>'; $("promoTo").innerHTML = ""; updatePromoHint(); return; }
+    fromEl.innerHTML = mb.rank ? rankLabel(mb.rank) : '<span class="chip chip-muted">계급 미부여</span>';
+    fillPromoTo(mb.rank);
+    updatePromoHint();
+  }
+  function fillPromoTo(currentRank) {
+    var ladder = A.RANK_LADDER;
+    var idx = ladder.indexOf(currentRank);
+    var toSelect = $("promoTo");
+    var keep = toSelect.value;
+    if (idx < 0) { toSelect.innerHTML = '<option value="">계급 미부여 — 신청 불가</option>'; return; }
+    var opts = ladder.slice(idx + 1, idx + 1 + 2);
+    toSelect.innerHTML = opts.length
+      ? opts.map(function (r) { return '<option value="' + r + '">' + r + " (" + (ladder.indexOf(r) - idx) + "단계)</option>"; }).join("")
+      : '<option value="">최고 계급(대장) — 진급 불가</option>';
+    if (keep && toSelect.querySelector('option[value="' + keep + '"]')) toSelect.value = keep;
+  }
+  function updatePromoHint() {
+    var mb = promoMemberObj();
+    var hint = $("promoHint");
+    var btn = $("promoSubmit");
+    if (!mb) { hint.textContent = ""; btn.disabled = true; return; }
+    var pid = state.promoMeta ? state.promoMeta.period_id : "이번 기간";
+    var maxSteps = state.promoMeta ? state.promoMeta.max_steps : 2;
+    var used = mb.period_steps_used || 0;
+    var remain = Math.max(0, maxSteps - used);
+    var to = $("promoTo").value;
+    var ladder = A.RANK_LADDER;
+    var steps = (to && mb.rank) ? ladder.indexOf(to) - ladder.indexOf(mb.rank) : 0;
+    var msg = "기간(" + pid + ") 사용 " + used + " / " + maxSteps + "단계 · 잔여 " + remain + "단계 · 19계급 사다리 기준";
+    if (!mb.rank) msg += " — 계급이 부여되지 않아 신청할 수 없습니다.";
+    else if (!to) msg += " — 진급 가능한 상위 계급이 없습니다.";
+    else if (steps > remain) msg += " — 요청 " + steps + "단계는 기간 한도를 초과합니다.";
+    hint.textContent = msg;
+    btn.disabled = !to || steps <= 0 || steps > remain;
+  }
+  $("promoMember").addEventListener("change", syncPromoMember);
+  $("promoTo").addEventListener("change", updatePromoHint);
+
+  function loadPromotions() {
+    A.api("/api/hq/promotions").then(function (data) {
+      state.promoMeta = { period_id: data.period_id, max_steps: data.max_steps };
+      $("promoListInfo").textContent = "이번 기간 " + data.period_id + " · 기간당 최대 " + data.max_steps + "단계 · 19계급 (이병 ~ 대장)";
+      var tbody = $("promoTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="10" class="muted">진급 신청 기록이 없습니다.</td></tr>';
+      } else {
+        tbody.innerHTML = data.items.map(function (x) {
+          var actions = "";
+          if (x.status === "pending" || x.status === "recommended") {
+            var parts = [];
+            if (x.status === "pending" && has("promotion.review")) {
+              parts.push('<input type="text" data-note="' + x.id + '" placeholder="검토 메모"><button class="btn btn-sm btn-primary" data-recommend="' + x.id + '" data-name="' + esc(x.member_name) + '" data-to="' + esc(x.to_rank) + '">추천</button>');
+            }
+            if (has("promotion.approve")) {
+              parts.push('<input type="text" data-note-ap="' + x.id + '" placeholder="처리 메모(선택)"><button class="btn btn-sm btn-ok" data-approve="' + x.id + '" data-name="' + esc(x.member_name) + '" data-to="' + esc(x.to_rank) + '">최종 승인</button><button class="btn btn-sm btn-danger" data-reject="' + x.id + '" data-name="' + esc(x.member_name) + '">반려</button>');
+            }
+            if (!parts.length) {
+              if (x.status === "pending" && !has("promotion.review") && !has("promotion.approve")) parts.push('<span class="small muted"><span class="chip lock-chip">🔒 인사과 추천 · 대대장 승인</span></span>');
+              if (x.status === "recommended" && !has("promotion.approve")) parts.push('<span class="small muted">대대장 최종 승인 대기</span>');
+            }
+            actions = '<div class="row-actions">' + parts.join("") + "</div>";
+          } else {
+            actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
+          }
+          var reco = x.recommended_by
+            ? '<span class="small">' + esc(x.recommended_by) + '<br><span class="muted">' + esc(x.recommended_at_kst || "") + "</span>" + (x.recommend_note ? "<br>" + esc(x.recommend_note) : "") + "</span>"
+            : '<span class="small muted">—</span>';
+          return "<tr><td>" + x.id + "</td><td><strong>" + esc(x.member_name) + "</strong></td>" +
+            "<td>" + esc(x.from_rank) + " → <strong>" + esc(x.to_rank) + "</strong></td>" +
+            '<td class="num">' + x.steps + "</td><td>" + esc(x.period_id) + "</td><td>" + esc(x.reason || "—") + "</td>" +
+            "<td>" + A.statusChip(x.status) + '</td><td class="small">' + esc(x.requested_by) + "<br>" + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td>" +
+            "<td>" + reco + "</td><td>" + actions + "</td></tr>";
+        }).join("");
+        bindPromoActions(tbody);
+      }
+      syncPromoMember();
+    }).catch(function (err) {
+      $("promoTable").innerHTML = '<tr><td colspan="10" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+  function bindPromoActions(tbody) {
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-recommend]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-recommend");
+        var noteEl = tbody.querySelector('[data-note="' + id + '"]');
+        btn.disabled = true;
+        A.api("/api/hq/promotions/" + id + "/recommend", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function () {
+          if (Fx) Fx.stamp("추천", "진급 · " + btn.getAttribute("data-name"));
+          A.toast("진급 신청을 인사과 추천으로 넘겼습니다. 대대장 최종 승인을 기다립니다.", "ok");
+          loadPromotions(); loadSummary();
+        }).catch(function (err) { btn.disabled = false; handleErr(err); });
+      });
+    });
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-approve]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-approve");
+        var noteEl = tbody.querySelector('[data-note-ap="' + id + '"]');
+        btn.disabled = true;
+        A.api("/api/hq/promotions/" + id + "/approve", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function () {
+          if (Fx) Fx.stamp("승인", "진급 · " + btn.getAttribute("data-name") + " → " + btn.getAttribute("data-to"));
+          A.toast("진급을 최종 승인했습니다.", "ok");
+          loadPromotions(); loadSummary();
+          if (has("roster.view")) loadMembersCache(true).catch(function () {});
+          ensureSelf(true).catch(function () {});
+        }).catch(function (err) { btn.disabled = false; handleErr(err); });
+      });
+    });
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-reject]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-reject");
+        var noteEl = tbody.querySelector('[data-note-ap="' + id + '"]') || tbody.querySelector('[data-note="' + id + '"]');
+        btn.disabled = true;
+        A.api("/api/hq/promotions/" + id + "/reject", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function () {
+          if (Fx) Fx.stamp("반려", "진급 · " + btn.getAttribute("data-name"), "reject");
+          A.toast("진급 신청을 반려했습니다.", "ok");
+          loadPromotions(); loadSummary();
+        }).catch(function (err) { btn.disabled = false; handleErr(err); });
+      });
+    });
+  }
+  $("promoForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var mb = promoMemberObj();
+    if (!mb) return A.toast("대상 인원을 선택하세요.", "error");
+    var payload = {
+      member_id: Number(mb.id),
+      to_rank: $("promoTo").value,
+      reason: $("promoReason").value.trim() || null
+    };
+    if (!payload.to_rank) return A.toast("진급 후 계급을 선택하세요.", "error");
+    var btn = $("promoSubmit");
+    btn.disabled = true;
+    A.api("/api/hq/promotions", { method: "POST", body: payload }).then(function (data) {
+      A.toast("진급 신청을 접수했습니다. (" + data.promotion.from_rank + " → " + data.promotion.to_rank + ", " + data.promotion.steps + "단계)", "ok");
+      $("promoReason").value = "";
+      loadPromotions(); loadSummary();
+      ensureSelf(true).catch(function () {});
+      if (has("roster.view")) loadMembersCache(true).catch(function () {});
+    }).catch(function (err) {
+      handleErr(err);
+      updatePromoHint();
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 휴가 · 전출
+  // ══════════════════════════════════════════════════════════════════
+  function initLeavesTab() {
+    fillAllMemberSelects();
+    $("leaveScopeChip").textContent = has("roster.view") ? "인원 선택 가능" : "본인 신청";
+    if (!$("leaveStart").value) {
+      $("leaveStart").value = todayKST();
+      $("leaveEnd").value = todayKST();
+    }
+    $("leaveMember").disabled = !has("roster.view");
+    syncLeaveType();
+    loadLeaves();
+  }
+  function syncLeaveType() {
+    var isTransfer = $("leaveType").value === "전출";
+    $("leaveEnd").disabled = isTransfer;
+    if (isTransfer) $("leaveEnd").value = "";
+    else if (!$("leaveEnd").value) $("leaveEnd").value = $("leaveStart").value || todayKST();
+  }
+  $("leaveType").addEventListener("change", syncLeaveType);
+
+  function loadLeaves() {
+    A.api("/api/hq/leaves").then(function (data) {
+      state.leaveMeta = { can_approve_leave: data.can_approve_leave, can_approve_transfer: data.can_approve_transfer };
+      var tbody = $("leaveTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">휴가·전출 신청 기록이 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (x) {
+        var actions = "";
+        if (x.status === "pending") {
+          var can = x.type === "휴가" ? data.can_approve_leave : data.can_approve_transfer;
+          if (can) {
+            actions = '<div class="row-actions"><input type="text" data-note="' + x.id + '" placeholder="처리 메모(선택)">' +
+              '<button class="btn btn-sm btn-ok" data-approve="' + x.id + '" data-type="' + esc(x.type) + '" data-name="' + esc(x.member_name) + '">승인</button>' +
+              '<button class="btn btn-sm btn-danger" data-reject="' + x.id + '" data-type="' + esc(x.type) + '" data-name="' + esc(x.member_name) + '">반려</button></div>';
+          } else {
+            actions = '<span class="small muted"><span class="chip lock-chip">🔒 ' + (x.type === "전출" ? "대대장 이상" : "중대장 이상") + " 승인</span></span>";
+          }
+        } else {
+          actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
+        }
+        var period = esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "");
+        var typeChip = x.type === "휴가" ? '<span class="chip chip-info">휴가</span>' : '<span class="chip chip-muted">전출</span>';
+        return "<tr><td>" + x.id + "</td><td><strong>" + esc(x.member_name) + "</strong></td><td>" + typeChip + '</td><td class="nowrap">' + period + "</td>" +
+          "<td>" + esc(x.reason || "—") + "</td><td>" + A.statusChip(x.status) + '</td><td class="small">' + esc(x.requested_by) + "<br>" + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
+      }).join("");
+      bindLeaveActions(tbody);
+    }).catch(function (err) {
+      $("leaveTable").innerHTML = '<tr><td colspan="8" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+  function bindLeaveActions(tbody) {
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-approve]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-approve");
+        var noteEl = tbody.querySelector('[data-note="' + id + '"]');
+        btn.disabled = true;
+        A.api("/api/hq/leaves/" + id + "/approve", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function () {
+          if (Fx) Fx.stamp("승인", (btn.getAttribute("data-type") || "휴가") + " · " + btn.getAttribute("data-name"));
+          A.toast((btn.getAttribute("data-type") || "휴가") + " 신청을 승인했습니다.", "ok");
+          loadLeaves(); loadSummary();
+          if (has("roster.view")) loadMembersCache(true).catch(function () {});
+        }).catch(function (err) { btn.disabled = false; handleErr(err); });
+      });
+    });
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-reject]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-reject");
+        var noteEl = tbody.querySelector('[data-note="' + id + '"]');
+        btn.disabled = true;
+        A.api("/api/hq/leaves/" + id + "/reject", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function () {
+          if (Fx) Fx.stamp("반려", (btn.getAttribute("data-type") || "휴가") + " · " + btn.getAttribute("data-name"), "reject");
+          A.toast("신청을 반려했습니다.", "ok");
+          loadLeaves(); loadSummary();
+        }).catch(function (err) { btn.disabled = false; handleErr(err); });
+      });
+    });
+  }
+  $("leaveForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var type = $("leaveType").value;
+    var payload = {
+      member_id: Number($("leaveMember").value) || null,
+      type: type,
+      start_date: $("leaveStart").value,
+      end_date: type === "휴가" ? $("leaveEnd").value : null,
+      reason: $("leaveReason").value.trim() || null
+    };
+    if (!payload.member_id) return A.toast("대상 인원을 선택하세요.", "error");
+    if (!payload.start_date) return A.toast("시작일을 입력하세요.", "error");
+    if (type === "휴가" && !payload.end_date) return A.toast("휴가 종료일을 입력하세요.", "error");
+    var btn = $("leaveSubmit");
+    btn.disabled = true;
+    A.api("/api/hq/leaves", { method: "POST", body: payload }).then(function () {
+      btn.disabled = false;
+      A.toast("휴가·전출 신청을 접수했습니다.", "ok");
+      $("leaveReason").value = "";
+      loadLeaves(); loadSummary();
+    }).catch(function (err) { btn.disabled = false; handleErr(err); });
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 인원·보직
+  // ══════════════════════════════════════════════════════════════════
+  function renderMembersTable() {
+    var tbody = $("membersTable");
+    if (!tbody) return;
+    var q = ($("memberSearch").value || "").trim().toLowerCase();
+    var st = $("memberStatusFilter").value;
+    var unitId = $("memberUnitFilter").value;
+    var rows = (state.members || []).filter(function (m) {
+      if (st && m.status !== st) return false;
+      if (unitId) {
+        var chainIds = (m.unit_chain || []).map(function (u) { return String(u.id); });
+        if (chainIds.indexOf(String(unitId)) < 0) return false;
+      }
+      if (!q) return true;
+      var hay = [m.display_name, m.server_nickname, m.server_tag, m.verification_nickname, m.discord_handle, m.rank,
+        m.position ? m.position.name : "", m.unit ? m.unit.name : ""].join(" ").toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="8" class="muted">조건에 맞는 인원이 없습니다.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(function (m) {
+      var pts = m.points ? '<td class="num">' + A.fmtNumber(m.points.total) + "P</td>" : '<td class="num muted">—</td>';
+      return "<tr>" +
+        '<td><button type="button" class="btn btn-sm btn-outline" data-member-open="' + m.id + '"><strong>' + esc(m.display_name) + "</strong></button>" +
+        (m.server_tag ? ' <span class="chip chip-navy">' + esc(m.server_tag) + "</span>" : "") + "</td>" +
+        "<td>" + rankLabel(m.rank) + "</td>" +
+        "<td>" + A.positionChip(m.position) + "</td>" +
+        '<td class="small">' + esc(m.unit ? m.unit.name : "부대 미배속") + (m.unit_path ? '<div class="muted">' + esc(m.unit_path) + "</div>" : "") + "</td>" +
+        "<td>" + A.statusChip(m.status, "member") + "</td>" + pts +
+        '<td class="num">' + (m.period_steps_used || 0) + " / 2</td>" +
+        '<td class="nowrap small">' + esc(m.joined_at || "미확인") + "</td></tr>";
+    }).join("");
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-member-open]"), function (btn) {
+      btn.addEventListener("click", function () { openMemberModal(btn.getAttribute("data-member-open")); });
+    });
+  }
+
+  function openMemberModal(memberId) {
+    var modal = $("memberModal");
+    var body = $("memberModalBody");
+    modal.hidden = false;
+    document.body.style.overflow = "hidden";
+    body.innerHTML = '<div class="empty"><strong>불러오는 중…</strong></div>';
+    Promise.all([A.api("/api/hq/members/" + memberId), loadMeta()]).then(function (res) {
+      renderMemberModal(res[0].member, res[1]);
+    }).catch(function (err) {
+      body.innerHTML = '<div class="error-box">' + esc(err.message) + "</div>";
+    });
+  }
+  function closeMemberModal() {
+    $("memberModal").hidden = true;
+    document.body.style.overflow = "";
+  }
+  $("memberModalClose").addEventListener("click", closeMemberModal);
+  $("memberModal").addEventListener("click", function (ev) { if (ev.target === $("memberModal")) closeMemberModal(); });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && !$("memberModal").hidden) closeMemberModal(); });
+
+  function assignmentOptions(meta) {
+    var tier = me.tier;
+    var positions = meta.positions.slice();
+    var units = meta.units.filter(function (u) { return u.kind !== "root"; });
+    if (tier === "company_cmd") {
+      positions = positions.filter(function (p) { return p.scope === "company" || p.scope === "platoon"; });
+      units = units.filter(function (u) { return u.kind === "company" || u.kind === "platoon"; });
+    } else if (tier === "battalion_cmd") {
+      positions = positions.filter(function (p) { return p.scope !== "division" && p.scope !== "corps"; });
+    }
+    return { positions: positions, units: units };
+  }
+
+  function renderMemberModal(m, meta) {
+    $("memberModalTitle").innerHTML = esc(m.display_name) + (m.server_tag ? ' <span class="chip chip-navy">' + esc(m.server_tag) + "</span>" : "") + " " + A.statusChip(m.status, "member");
+    var html = "";
+
+    // 요약
+    html += '<div class="card card-tight" style="margin-bottom: 14px;">' +
+      '<div class="card-head" style="margin-bottom: 8px; gap: 8px;">' + rankLabel(m.rank) + A.positionChip(m.position) + "</div>" +
+      '<div class="small muted">' + esc(m.unit_path || "부대 미배속") + "</div>" +
+      '<div class="stat-grid cols-3" style="margin-top: 12px;">' +
+      (m.points
+        ? '<div class="stat"><div class="stat-label">보유 포인트</div><div class="stat-value">' + A.fmtNumber(m.points.total) + '<small>P</small></div><div class="stat-sub">누적 합계</div></div>' +
+          '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + m.points.today_granted + "<small>/ " + m.points.daily_limit + 'P</small></div><div class="meter"><span style="width:' + Math.min(100, Math.round(m.points.today_granted / m.points.daily_limit * 100)) + '%"></span></div></div>'
+        : '<div class="stat"><div class="stat-label">포인트</div><div class="stat-value"><small>열람 권한 없음 (인사과 이상)</small></div></div>') +
+      '<div class="stat accent-navy"><div class="stat-label">이번 기간 진급 단계</div><div class="stat-value">' + m.period.steps_used + "<small>/ " + m.period.max_steps + '단계</small></div><div class="stat-sub">' + esc(m.period.period_id) + "</div></div>" +
+      "</div></div>";
+
+    if (m.active_ban) {
+      html += '<div class="callout callout-danger" style="margin-bottom: 14px;"><strong>제명 중</strong> — ' + esc(m.active_ban.reason) +
+        (m.active_ban.detail ? " · " + esc(m.active_ban.detail) : "") + " (" + esc(A.fmtKST(m.active_ban.banned_at)) + ", " + esc(m.active_ban.banned_by) + ")</div>";
+    }
+
+    // 기본 정보 (명부 수정: 인사과·총관리자)
+    html += '<div class="card card-tight" style="margin-bottom: 14px;"><h3 style="font-size: 1rem;">기본 정보</h3>';
+    if (has("member.edit")) {
+      var rankOpts = '<option value="">계급 미부여</option>' + A.RANK_LADDER.map(function (r) {
+        return '<option value="' + esc(r) + '"' + (m.rank === r ? " selected" : "") + ">" + esc(r) + "</option>";
+      }).join("");
+      html += '<form id="memberEditForm" class="form-grid cols-3" autocomplete="off">' +
+        '<div class="field"><label for="meFieldDisplay">표시명</label><input type="text" id="meFieldDisplay" maxlength="80" value="' + esc(m.display_name || "") + '"></div>' +
+        '<div class="field"><label for="meFieldTag">서버 태그</label><input type="text" id="meFieldTag" maxlength="40" value="' + esc(m.server_tag || "") + '"></div>' +
+        '<div class="field"><label for="meFieldHandle">디스코드 핸들</label><input type="text" id="meFieldHandle" maxlength="60" value="' + esc(m.discord_handle || "") + '"></div>' +
+        '<div class="field"><label for="meFieldDiscordId">디스코드 사용자 ID</label><input type="text" id="meFieldDiscordId" maxlength="40" value="' + esc(m.discord_id || "") + '"></div>' +
+        '<div class="field"><label for="meFieldVerif">인증 닉네임</label><input type="text" id="meFieldVerif" maxlength="60" value="' + esc(m.verification_nickname || "") + '"></div>' +
+        '<div class="field"><label for="meFieldEvidence">인증 증거</label><input type="text" id="meFieldEvidence" maxlength="60" value="' + esc(m.verification_evidence || "") + '"></div>' +
+        '<div class="field"><label for="meFieldJoined">전입 시각</label><input type="text" id="meFieldJoined" maxlength="40" value="' + esc(m.joined_at || "") + '" placeholder="2026-12-27 16:23"></div>' +
+        '<div class="field"><label for="meFieldRank">계급 (19계급)</label><select id="meFieldRank">' + rankOpts + "</select></div>" +
+        '<div class="field"><label for="meFieldNote">메모</label><input type="text" id="meFieldNote" maxlength="200" value="' + esc(m.note || "") + '"></div>' +
+        '<div class="full row" style="justify-content: space-between;"><span class="small muted">수정 이력은 감사 로그에 기록됩니다. (인사과 이상)</span><button class="btn btn-primary btn-sm" type="submit">기본 정보 저장</button></div>' +
+        "</form>";
+    } else {
+      html += '<dl class="kv">' +
+        "<dt>서버 표시명</dt><dd>" + esc(m.server_nickname || "—") + "</dd>" +
+        "<dt>디스코드 핸들</dt><dd>" + esc(m.discord_handle || "—") + "</dd>" +
+        "<dt>인증 닉네임</dt><dd>" + esc(m.verification_nickname || "미확인") + (m.verification_evidence ? " (증거: " + esc(m.verification_evidence) + ")" : "") + "</dd>" +
+        "<dt>전입 시각</dt><dd>" + esc(m.joined_at || "미확인") + "</dd>" +
+        "<dt>계급</dt><dd>" + esc(m.rank || "미부여") + "</dd>" +
+        "<dt>메모</dt><dd>" + esc(m.note || "—") + "</dd></dl>";
+    }
+    html += "</div>";
+
+    // 보직·부대 변경 (중대장 이상)
+    if (has("member.position.edit")) {
+      var ao = assignmentOptions(meta);
+      var posOpts = '<option value="">보직 선택</option>' + ao.positions.map(function (p) {
+        return '<option value="' + p.id + '"' + (m.position && m.position.id === p.id ? " selected" : "") + ">" + esc(p.name) + " (" + esc(p.scope_label) + ")</option>";
+      }).join("");
+      var unitOpts = '<option value="">부대 선택</option>' + ao.units.map(function (u) {
+        return '<option value="' + u.id + '"' + (m.unit && m.unit.id === u.id ? " selected" : "") + ">" + esc(u.name) + " (" + esc(u.kind_label) + ")</option>";
+      }).join("");
+      var scopeNote = me.tier === "company_cmd" ? "중대장은 중대·소대급 보직/부대만 변경할 수 있습니다." :
+        me.tier === "battalion_cmd" ? "대대장은 사단·군사경찰단 보직을 제외한 모든 보직(중대장 임명 포함)을 변경할 수 있습니다." :
+        "총관리자는 모든 보직·부대를 변경할 수 있습니다.";
+      html += '<div class="card card-tight" style="margin-bottom: 14px;"><h3 style="font-size: 1rem;">보직 · 소속 부대 변경</h3>' +
+        '<form id="memberAssignForm" class="form-grid cols-3" autocomplete="off">' +
+        '<div class="field"><label for="meFieldPosition">보직</label><select id="meFieldPosition">' + posOpts + "</select></div>" +
+        '<div class="field"><label for="meFieldUnit">소속 부대</label><select id="meFieldUnit">' + unitOpts + "</select></div>" +
+        '<div class="field" style="justify-content: flex-end;"><button class="btn btn-primary btn-sm" type="submit" style="width: 100%;">보직/부대 저장</button></div>' +
+        '<div class="full small muted">' + esc(scopeNote) + "</div>" +
+        "</form></div>";
+    }
+
+    // 최근 기록
+    html += '<div class="card card-tight"><h3 style="font-size: 1rem;">최근 기록</h3>';
+    if (m.points_ledger && m.points_ledger.length) {
+      html += '<div class="small muted" style="margin: 6px 0 4px;">포인트</div><div class="table-wrap"><table class="data" style="min-width: 420px;"><thead><tr><th>#</th><th class="num">증감</th><th>사유</th><th>처리자</th><th>시각</th></tr></thead><tbody>' +
+        m.points_ledger.map(function (x) {
+          return "<tr><td>" + x.id + '</td><td class="num"><span class="' + (x.delta > 0 ? "delta-plus" : "delta-minus") + '">' + (x.delta > 0 ? "+" : "") + x.delta + "P</span></td><td>" + esc(x.reason) + "</td><td>" + esc(x.granted_by) + '</td><td class="nowrap small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    html += '<div class="small muted" style="margin: 12px 0 4px;">진급</div>';
+    html += m.promotions && m.promotions.length
+      ? m.promotions.map(function (x) {
+          return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' + esc(x.from_rank) + " → " + esc(x.to_rank) + " (" + x.steps + "단계) · " + esc(x.period_id) + " · " + esc(x.requested_by) + "</span>" + A.statusChip(x.status) + "</div>";
+        }).join("")
+      : '<div class="small muted">진급 기록이 없습니다.</div>';
+    html += '<div class="small muted" style="margin: 12px 0 4px;">휴가 · 전출</div>';
+    html += m.leaves && m.leaves.length
+      ? m.leaves.map(function (x) {
+          return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' + esc(x.type) + " · " + esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "") + " · " + esc(x.requested_by) + "</span>" + A.statusChip(x.status) + "</div>";
+        }).join("")
+      : '<div class="small muted">휴가·전출 기록이 없습니다.</div>';
+    if (m.recommendations && m.recommendations.length) {
+      html += '<div class="small muted" style="margin: 12px 0 4px;">상벌 추천</div>' + m.recommendations.map(function (x) {
+        return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' + esc(x.kind) + " · " + esc(x.reason) + " · " + esc(x.recommended_by) + "</span>" + A.statusChip(x.status) + "</div>";
+      }).join("");
+    }
+    if (m.enlistments && m.enlistments.length) {
+      html += '<div class="small muted" style="margin: 12px 0 4px;">전입</div>' + m.enlistments.map(function (x) {
+        return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>#' + x.id + " " + esc(x.desired_unit_name || "") + " · " + esc(x.desired_position_name || "") + " · " + esc(x.desired_rank || "") + "</span>" + A.statusChip(x.status) + "</div>";
+      }).join("");
+    }
+    html += "</div>";
+
+    $("memberModalBody").innerHTML = html;
+
+    if (has("member.edit")) {
+      var editForm = $("memberEditForm");
+      editForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var payload = {
+          display_name: $("meFieldDisplay").value.trim(),
+          server_tag: $("meFieldTag").value.trim() || null,
+          discord_handle: $("meFieldHandle").value.trim() || null,
+          discord_id: $("meFieldDiscordId").value.trim() || null,
+          verification_nickname: $("meFieldVerif").value.trim() || null,
+          verification_evidence: $("meFieldEvidence").value.trim() || null,
+          joined_at: $("meFieldJoined").value.trim() || null,
+          note: $("meFieldNote").value.trim() || null,
+          rank: $("meFieldRank").value || null
+        };
+        if (!payload.display_name) return A.toast("표시명을 입력하세요.", "error");
+        A.api("/api/hq/members/" + m.id, { method: "PATCH", body: payload }).then(function () {
+          A.toast("인원 정보를 저장했습니다.", "ok");
+          loadMembersCache(true).then(renderMembersTable).catch(function () {});
+          openMemberModal(m.id);
+        }).catch(handleErr);
+      });
+    }
+    if (has("member.position.edit")) {
+      var assignForm = $("memberAssignForm");
+      assignForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var pid = $("meFieldPosition").value;
+        var uid = $("meFieldUnit").value;
+        if (!pid || !uid) return A.toast("보직과 소속 부대를 모두 선택하세요.", "error");
+        var payload = {};
+        if (Number(pid) !== (m.position ? m.position.id : null)) payload.position_id = Number(pid);
+        if (Number(uid) !== (m.unit ? m.unit.id : null)) payload.unit_id = Number(uid);
+        if (!Object.keys(payload).length) return A.toast("변경된 내용이 없습니다.", "info");
+        A.api("/api/hq/members/" + m.id + "/assignment", { method: "PATCH", body: payload }).then(function (res) {
+          if (Fx) Fx.play("point");
+          A.toast("보직·소속 부대를 변경했습니다. (" + (res.member.position ? res.member.position.name : "—") + " · " + (res.member.unit ? res.member.unit.name : "—") + ")", "ok");
+          loadMembersCache(true).then(renderMembersTable).catch(function () {});
+          openMemberModal(m.id);
+        }).catch(function (err) { handleErr(err); openMemberModal(m.id); });
+      });
+    }
+  }
+
+  $("memberSearchBtn").addEventListener("click", function () { loadMembersCache(true).then(renderMembersTable).catch(handleErr); });
+  $("memberSearch").addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") { ev.preventDefault(); loadMembersCache(true).then(renderMembersTable).catch(handleErr); }
+  });
+  $("memberStatusFilter").addEventListener("change", renderMembersTable);
+  $("memberUnitFilter").addEventListener("change", renderMembersTable);
+
+  // ══════════════════════════════════════════════════════════════════
+  // 포인트 (인사과)
+  // ══════════════════════════════════════════════════════════════════
+  function initPointsTab() {
+    fillAllMemberSelects();
+    updatePointsHint();
+    loadPoints();
+  }
+  function updatePointsHint() {
+    var mid = $("pointsMember").value;
+    var mb = findMember(mid);
+    var hintText = $("pointsHintText");
+    var meter = $("pointsMeter");
+    if (!mb || !mb.points) {
+      hintText.textContent = "인원을 선택하세요";
+      meter.querySelector("span").style.width = "0%";
+      return;
+    }
+    var used = mb.points.today_granted;
+    var limit = mb.points.daily_limit;
+    var remain = Math.max(0, limit - used);
+    hintText.textContent = "오늘 지급 " + used + "P / " + limit + "P · 잔여 " + remain + "P (잔액 " + A.fmtNumber(mb.points.total) + "P)";
+    var pct = Math.min(100, Math.round(used / limit * 100));
+    meter.classList.toggle("is-over", used >= limit);
+    meter.querySelector("span").style.width = pct + "%";
+  }
+  function loadPoints() {
+    var filter = $("pointsFilter").value;
+    var url = "/api/hq/points?limit=100" + (filter ? "&member_id=" + encodeURIComponent(filter) : "");
+    A.api(url).then(function (data) {
+      $("pointsTodayTotal").textContent = A.fmtNumber(data.granted_today_total) + " P";
+      $("pointsListInfo").textContent = "총 " + data.total + "건 표시 · 1인 일일 한도 " + data.daily_limit + "P";
+      var tbody = $("pointsTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">포인트 내역이 없습니다. 위에서 첫 포인트를 기록해 보세요.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (x) {
+        return "<tr><td>" + x.id + "</td><td><strong>" + esc(x.member_name) + "</strong>" + (x.member_tag ? ' <span class="small muted">[' + esc(x.member_tag) + "]</span>" : "") + "</td>" +
+          '<td class="num"><span class="' + (x.delta > 0 ? "delta-plus" : "delta-minus") + '">' + (x.delta > 0 ? "+" : "") + A.fmtNumber(x.delta) + "P</span></td>" +
+          '<td><span class="chip">' + esc(x.category) + "</span></td><td>" + esc(x.reason) + "</td><td>" + esc(x.granted_by) + '</td><td class="nowrap small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td></tr>";
+      }).join("");
+    }).catch(function (err) {
+      $("pointsTable").innerHTML = '<tr><td colspan="7" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+  $("pointsMember").addEventListener("change", updatePointsHint);
+  $("pointsFilter").addEventListener("change", loadPoints);
+  $("pointsForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var memberId = Number($("pointsMember").value);
+    var delta = Number($("pointsDelta").value);
+    var reason = $("pointsReason").value.trim();
+    if (!memberId) return A.toast("대상 인원을 선택하세요.", "error");
+    if (!delta) return A.toast("증감 포인트 값을 입력하세요.", "error");
+    if (!reason) return A.toast("사유를 입력하세요.", "error");
+    var btn = $("pointsSubmit");
+    btn.disabled = true;
+    A.api("/api/hq/points", { method: "POST", body: { member_id: memberId, delta: delta, reason: reason, category: $("pointsCategory").value } }).then(function (data) {
+      btn.disabled = false;
+      var s = data.summary;
+      if (Fx) Fx.play("point");
+      A.toast((delta > 0 ? "+" : "") + delta + "P 기록 완료 · 오늘 지급 " + s.today_granted + "P / " + s.daily_limit + "P", "ok");
+      $("pointsDelta").value = "";
+      $("pointsReason").value = "";
+      loadMembersCache(true).then(function () { updatePointsHint(); }).catch(function () {});
+      loadPoints();
+      loadSummary();
+    }).catch(function (err) {
+      btn.disabled = false;
+      if (err.code === "DAILY_POINT_LIMIT_EXCEEDED") {
+        if (Fx) Fx.denied(err.message);
+        return;
+      }
+      handleErr(err);
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 상벌 추천
+  // ══════════════════════════════════════════════════════════════════
+  function initRecTab() {
+    fillAllMemberSelects();
+    loadRecommendations();
+  }
+  function loadRecommendations() {
+    A.api("/api/hq/recommendations").then(function (data) {
+      var tbody = $("recTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">상벌 추천 기록이 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (x) {
+        var actions = "";
+        if (x.status === "pending") {
+          actions = data.can_review
+            ? '<div class="row-actions"><input type="text" data-note="' + x.id + '" placeholder="심의 메모"><button class="btn btn-sm btn-ok" data-approve="' + x.id + '" data-kind="' + esc(x.kind) + '" data-name="' + esc(x.member_name) + '">승인</button><button class="btn btn-sm btn-danger" data-reject="' + x.id + '" data-name="' + esc(x.member_name) + '">반려</button></div>'
+            : '<span class="chip lock-chip">🔒 대대장 이상 심의</span>';
+        } else {
+          actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
+        }
+        var kindChip = x.kind === "상" ? '<span class="chip chip-gold">상</span>' : '<span class="chip chip-danger">벌</span>';
+        return "<tr><td>" + x.id + "</td><td><strong>" + esc(x.member_name) + "</strong></td><td>" + kindChip + "</td>" +
+          "<td>" + esc(x.reason) + (x.detail ? '<div class="small muted">' + esc(x.detail) + "</div>" : "") + "</td>" +
+          "<td>" + A.statusChip(x.status) + '</td><td class="small">' + esc(x.recommended_by) + "<br>" + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
+      }).join("");
+      Array.prototype.forEach.call(tbody.querySelectorAll("[data-approve]"), function (btn) {
+        btn.addEventListener("click", function () {
+          var id = btn.getAttribute("data-approve");
+          var noteEl = tbody.querySelector('[data-note="' + id + '"]');
+          btn.disabled = true;
+          A.api("/api/hq/recommendations/" + id + "/approve", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function () {
+            if (Fx) Fx.stamp("심의 승인", btn.getAttribute("data-kind") + " · " + btn.getAttribute("data-name"));
+            A.toast("상벌 추천을 승인했습니다.", "ok");
+            loadRecommendations(); loadSummary();
+          }).catch(function (err) { btn.disabled = false; handleErr(err); });
+        });
+      });
+      Array.prototype.forEach.call(tbody.querySelectorAll("[data-reject]"), function (btn) {
+        btn.addEventListener("click", function () {
+          var id = btn.getAttribute("data-reject");
+          var noteEl = tbody.querySelector('[data-note="' + id + '"]');
+          btn.disabled = true;
+          A.api("/api/hq/recommendations/" + id + "/reject", { method: "POST", body: { note: noteEl ? noteEl.value : null } }).then(function () {
+            if (Fx) Fx.stamp("심의 반려", btn.getAttribute("data-name"), "reject");
+            A.toast("상벌 추천을 반려했습니다.", "ok");
+            loadRecommendations(); loadSummary();
+          }).catch(function (err) { btn.disabled = false; handleErr(err); });
+        });
+      });
+    }).catch(function (err) {
+      $("recTable").innerHTML = '<tr><td colspan="7" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+  $("recForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var payload = {
+      member_id: Number($("recMember").value),
+      kind: $("recKind").value,
+      reason: $("recReason").value.trim(),
+      detail: $("recDetail").value.trim() || null
+    };
+    if (!payload.member_id) return A.toast("대상 인원을 선택하세요.", "error");
+    if (!payload.reason) return A.toast("추천 사유를 입력하세요.", "error");
+    var btn = $("recSubmit");
+    btn.disabled = true;
+    A.api("/api/hq/recommendations", { method: "POST", body: payload }).then(function () {
+      btn.disabled = false;
+      A.toast("상벌 추천을 등록했습니다.", "ok");
+      $("recReason").value = ""; $("recDetail").value = "";
+      loadRecommendations(); loadSummary();
+    }).catch(function (err) { btn.disabled = false; handleErr(err); });
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 제명
+  // ══════════════════════════════════════════════════════════════════
+  function initBansTab() {
+    fillAllMemberSelects();
+    loadBans();
+  }
+  $("banMember").addEventListener("change", function () {
+    var m = findMember($("banMember").value);
+    if (m) {
+      $("banName").value = m.display_name || "";
+      $("banHandle").value = m.discord_handle || "";
+    }
+  });
+  function loadBans() {
+    A.api("/api/hq/bans").then(function (data) {
+      var tbody = $("banTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">제명 기록이 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (b) {
+        var actions = "";
+        if (b.status === "active") {
+          actions = '<button class="btn btn-sm btn-outline" data-release="' + b.id + '" data-name="' + esc(b.name) + '">해제</button>';
+        } else {
+          actions = '<span class="small muted">' + esc(b.released_by || "") + " · " + esc(b.released_at_kst || "") + "</span>";
+        }
+        return "<tr><td>" + b.id + "</td><td><strong>" + esc(b.name) + "</strong></td><td>" + esc(b.discord_handle || "—") + "</td>" +
+          "<td>" + esc(b.reason) + (b.detail ? '<div class="small muted">' + esc(b.detail) + "</div>" : "") + "</td>" +
+          "<td>" + A.statusChip(b.status) + '</td><td class="small">' + esc(b.banned_at_kst || "") + "<br>" + esc(b.banned_by) + "</td><td>" + actions + "</td></tr>";
+      }).join("");
+      Array.prototype.forEach.call(tbody.querySelectorAll("[data-release]"), function (btn) {
+        btn.addEventListener("click", function () {
+          var note = window.prompt("제명 해제 사유 (선택, 비워도 됩니다)", "");
+          if (note === null) return;
+          A.api("/api/hq/bans/" + btn.getAttribute("data-release") + "/release", { method: "POST", body: { note: note || null } }).then(function () {
+            if (Fx) Fx.stamp("해제", "제명 · " + btn.getAttribute("data-name"));
+            A.toast("제명을 해제했습니다.", "ok");
+            loadBans(); loadSummary();
+            if (has("roster.view")) loadMembersCache(true).catch(function () {});
+          }).catch(handleErr);
+        });
+      });
+    }).catch(function (err) {
+      $("banTable").innerHTML = '<tr><td colspan="7" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+  $("banForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var memberId = $("banMember").value ? Number($("banMember").value) : null;
+    var payload = {
+      member_id: memberId,
+      name: $("banName").value.trim() || null,
+      discord_handle: $("banHandle").value.trim() || null,
+      reason: $("banReason").value.trim(),
+      detail: $("banDetail").value.trim() || null
+    };
+    if (!payload.reason) return A.toast("제명 사유를 입력하세요.", "error");
+    if (!payload.member_id && !payload.name) return A.toast("제명 대상 이름을 입력하거나 구성원을 선택하세요.", "error");
+    var btn = $("banSubmit");
+    btn.disabled = true;
+    A.api("/api/hq/bans", { method: "POST", body: payload }).then(function () {
+      btn.disabled = false;
+      if (Fx) Fx.stamp("제명", payload.name || "대상");
+      A.toast("제명을 등록했습니다.", "ok");
+      $("banReason").value = ""; $("banDetail").value = "";
+      loadBans(); loadSummary();
+      if (has("roster.view")) loadMembersCache(true).catch(function () {});
+    }).catch(function (err) { btn.disabled = false; handleErr(err); });
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 공지
+  // ══════════════════════════════════════════════════════════════════
+  function loadNotices() {
+    A.api("/api/hq/notices").then(function (data) {
+      var tbody = $("noticeTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">등록된 공지가 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (n) {
+        var statusChip = n.published ? '<span class="chip chip-ok">게시</span>' : '<span class="chip chip-warn">초안</span>';
+        var actions = data.can_manage
+          ? '<div class="row-actions"><button class="btn btn-sm btn-outline" data-toggle="' + n.id + '" data-published="' + (n.published ? "1" : "0") + '">' + (n.published ? "초안으로" : "게시") + '</button><button class="btn btn-sm btn-danger" data-delete="' + n.id + '">삭제</button></div>'
+          : '<span class="small muted">대대장 이상 게시 대기</span>';
+        return "<tr><td>" + n.id + "</td><td><strong>" + esc(n.title) + '</strong></td><td><span class="chip">' + esc(n.category) + "</span></td><td>" + statusChip + "</td>" +
+          "<td>" + (n.pinned ? '<span class="chip chip-gold">고정</span>' : '<span class="muted">—</span>') + "</td><td>" + esc(n.author) + '</td><td class="small nowrap">' + esc(n.created_at_kst || A.fmtKST(n.created_at)) + "</td><td>" + actions + "</td></tr>";
+      }).join("");
+      Array.prototype.forEach.call(tbody.querySelectorAll("[data-toggle]"), function (btn) {
+        btn.addEventListener("click", function () {
+          var pub = btn.getAttribute("data-published") === "1";
+          A.api("/api/hq/notices/" + btn.getAttribute("data-toggle"), { method: "PATCH", body: { published: !pub } }).then(function () {
+            A.toast(pub ? "공지를 초안으로 되돌렸습니다." : "공지를 게시했습니다.", "ok");
+            loadNotices();
+          }).catch(handleErr);
+        });
+      });
+      Array.prototype.forEach.call(tbody.querySelectorAll("[data-delete]"), function (btn) {
+        btn.addEventListener("click", function () {
+          if (!window.confirm("이 공지를 삭제할까요? 되돌릴 수 없습니다.")) return;
+          A.api("/api/hq/notices/" + btn.getAttribute("data-delete"), { method: "DELETE" }).then(function () {
+            A.toast("공지를 삭제했습니다.", "ok");
+            loadNotices();
+          }).catch(handleErr);
+        });
+      });
+    }).catch(function (err) {
+      $("noticeTable").innerHTML = '<tr><td colspan="8" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+  $("noticeForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var payload = {
+      title: $("noticeTitle").value.trim(),
+      body: $("noticeBody").value.trim(),
+      category: $("noticeCategory").value,
+      pinned: $("noticePinned").checked,
+      published: has("notice.manage") ? $("noticePublished").checked : false
+    };
+    if (!payload.title || !payload.body) return A.toast("제목과 본문을 모두 입력하세요.", "error");
+    var btn = $("noticeSubmit");
+    btn.disabled = true;
+    A.api("/api/hq/notices", { method: "POST", body: payload }).then(function (data) {
+      btn.disabled = false;
+      A.toast(data.notice.published ? "공지를 게시했습니다." : "공지를 초안으로 저장했습니다. 게시는 대대장 이상이 합니다.", "ok");
+      $("noticeTitle").value = ""; $("noticeBody").value = ""; $("noticePinned").checked = false;
+      if (!has("notice.manage")) $("noticePublished").checked = false;
+      loadNotices();
+    }).catch(function (err) { btn.disabled = false; handleErr(err); });
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 역할·권한 (총관리자)
+  // ══════════════════════════════════════════════════════════════════
+  function loadRolesTab() {
+    A.api("/api/hq/role_mappings").then(function (data) {
+      state.rolesData = data;
+      var root = $("roleMappingRoot");
+      root.innerHTML = data.tiers.map(function (t) {
+        var ids = t.mappings.map(function (m) { return m.discord_role_id; });
+        var envLine = t.env_role_ids.length ? '<div class="small muted">.env 적용: ' + esc(t.env_role_ids.join(", ")) + "</div>" : "";
+        return '<div><div class="row" style="justify-content: space-between; gap: 8px;">' +
+          '<span class="tier-chip tier-' + esc(t.tier) + '">' + esc(t.label) + " · " + esc(t.tier) + "</span>" +
+          '<span class="small muted">' + esc(t.description) + "</span></div>" +
+          '<div class="inline-form" style="margin-top: 6px;">' +
+          '<div class="field" style="flex: 1 1 420px;"><input type="text" id="roleMapInput-' + esc(t.tier) + '" value="' + esc(ids.join(", ")) + '" placeholder="디스코드 역할 ID (쉼표로 구분, 비우면 매핑 해제)"></div>' +
+          '<button class="btn btn-primary btn-sm" type="button" data-save-tier="' + esc(t.tier) + '">매핑 저장</button></div>' + envLine + "</div>";
+      }).join("");
+      Array.prototype.forEach.call(root.querySelectorAll("[data-save-tier]"), function (btn) {
+        btn.addEventListener("click", function () {
+          var tier = btn.getAttribute("data-save-tier");
+          var raw = ($("roleMapInput-" + tier).value || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+          btn.disabled = true;
+          A.api("/api/hq/role_mappings", { method: "PUT", body: { tier: tier, role_ids: raw } }).then(function (res) {
+            btn.disabled = false;
+            A.toast(tier + " 역할 매핑을 저장했습니다. (" + res.role_ids.length + "개)", "ok");
+            loadRolesTab();
+          }).catch(function (err) { btn.disabled = false; handleErr(err); });
+        });
+      });
+
+      $("permMatrix").innerHTML = data.role_permission_matrix.filter(function (row) {
+        return row.tiers.admin || row.tiers.hr || row.tiers.company_cmd || row.tiers.battalion_cmd;
+      }).map(function (row) {
+        return "<tr><td><strong>" + esc(row.label) + '</strong><div class="small muted mono">' + esc(row.permission) + "</div></td>" +
+          ["member", "hr", "company_cmd", "battalion_cmd", "admin"].map(function (t) {
+            return '<td class="center">' + (row.tiers[t] ? '<span class="yes">●</span>' : '<span class="no">—</span>') + "</td>";
+          }).join("") + "</tr>";
+      }).join("");
+    }).catch(function (err) {
+      $("roleMappingRoot").innerHTML = '<div class="error-box">' + esc(err.message) + "</div>";
+    });
+
+    A.api("/api/hq/users").then(function (data) {
+      $("usersInfo").textContent = "총 " + data.total + "명 · 권한 변경 시 감사 로그 기록";
+      var tbody = $("usersTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">사용자가 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (u) {
+        var opts = data.tiers.map(function (t) {
+          return '<option value="' + t + '"' + (u.tier === t ? " selected" : "") + ">" + esc(A.tierLabel(t)) + "</option>";
+        }).join("");
+        return "<tr><td><strong>" + esc(u.display_name) + '</strong><div class="small muted">@' + esc(u.username) + (u.is_demo ? " · DEMO" : u.auth_type === "local" ? " · 로컬 계정" : " · Discord") + "</div></td>" +
+          '<td class="small mono">' + esc(u.discord_id) + "</td><td>" + A.tierChip(u.tier, u.tier_label) + "</td>" +
+          '<td class="small">' + esc(u.linked_member_name || "—") + "</td>" +
+          "<td>" + (u.in_guild ? '<span class="chip chip-ok">구성원</span>' : '<span class="chip chip-muted">외부</span>') + "</td>" +
+          '<td class="small">' + esc(u.consented_at_kst || "미동의") + '</td><td class="small nowrap">' + esc(u.last_login_at_kst || "—") + "</td>" +
+          '<td><div class="row-actions"><select data-user-tier="' + u.id + '" style="min-height: 34px; padding: 4px 8px; font-size: .82rem; width: auto;">' + opts + '</select><button class="btn btn-sm btn-outline" data-user-save="' + u.id + '">적용</button></div></td></tr>';
+      }).join("");
+      Array.prototype.forEach.call(tbody.querySelectorAll("[data-user-save]"), function (btn) {
+        btn.addEventListener("click", function () {
+          var uid = btn.getAttribute("data-user-save");
+          var sel = tbody.querySelector('[data-user-tier="' + uid + '"]');
+          btn.disabled = true;
+          A.api("/api/hq/users/" + uid + "/tier", { method: "PATCH", body: { tier: sel.value } }).then(function () {
+            btn.disabled = false;
+            A.toast("사용자 권한을 변경했습니다. (" + sel.value + ")", "ok");
+            loadRolesTab();
+          }).catch(function (err) { btn.disabled = false; handleErr(err); });
+        });
+      });
+    }).catch(function (err) {
+      $("usersTable").innerHTML = '<tr><td colspan="8" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // 감사 로그 · 접속 기록
+  // ══════════════════════════════════════════════════════════════════
+  function loadAudit() {
+    var action = ($("auditAction").value || "").trim();
+    A.api("/api/hq/audit_logs?limit=200" + (action ? "&action=" + encodeURIComponent(action) : "")).then(function (data) {
+      var tbody = $("auditTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">감사 기록이 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (a) {
+        return "<tr><td>" + a.id + '</td><td class="small nowrap">' + esc(a.created_at_kst || A.fmtKST(a.created_at)) + "</td><td>" + esc(a.actor_name || "system") + "</td>" +
+          "<td>" + (a.actor_tier ? '<span class="tier-chip tier-' + esc(a.actor_tier) + '">' + esc(a.actor_tier) + "</span>" : '<span class="muted">—</span>') + "</td>" +
+          '<td><span class="chip chip-info">' + esc(a.action) + "</span></td><td>" + esc(a.target_type || "") + (a.target_id ? " #" + esc(a.target_id) : "") + "</td>" +
+          '<td class="small mono" style="max-width: 320px; word-break: break-all;">' + esc(a.detail || "") + '</td><td class="small nowrap">' + esc(a.ip || "") + "</td></tr>";
+      }).join("");
+    }).catch(function (err) {
+      $("auditTable").innerHTML = '<tr><td colspan="8" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+  $("auditSearchBtn").addEventListener("click", loadAudit);
+
+  function loadLoginLogs() {
+    A.api("/api/hq/login_logs?limit=200").then(function (data) {
+      $("loginLogsInfo").textContent = "전체 " + data.total + "건 중 최근 " + data.items.length + "건";
+      var tbody = $("loginLogsTable");
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">접속 기록이 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map(function (l) {
+        return "<tr><td>" + l.id + '</td><td class="small nowrap">' + esc(l.created_at_kst || A.fmtKST(l.created_at)) + "</td><td>" + esc(l.username || l.discord_id || "—") +
+          '</td><td><span class="chip">' + esc(l.action) + '</span></td><td class="small nowrap">' + esc(l.ip || "") + '</td><td class="small" style="max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="' + esc(l.user_agent || "") + '">' + esc(l.user_agent || "") + "</td>" +
+          '<td class="small">' + esc(l.detail || "") + "</td></tr>";
+      }).join("");
+    }).catch(function (err) {
+      $("loginLogsTable").innerHTML = '<tr><td colspan="7" class="muted">' + esc(err.message) + "</td></tr>";
+    });
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // 공용 이벤트 · 초기화
+  // ══════════════════════════════════════════════════════════════════
+  $("hqRefresh").addEventListener("click", function () {
+    if (has("roster.view")) loadMembersCache(true).catch(function () {});
+    ensureSelf(true).catch(function () {});
+    loadTab(state.activeTab);
+    loadSummary();
+  });
+
+  A.api("/auth/me").then(function (am) {
+    if (!am.logged_in) { location.href = "/login?next=/hq"; return; }
+    if (!am.consented) { location.href = "/consent?next=/hq"; return; }
+    me = am.user;
+    state.tiers = am.tiers || [];
+    setPerms();
+    applyPermissions();
+    loadMeta().then(function () { fillAllMemberSelects(); }).catch(function () {});
+    loadSummary();
+    (has("roster.view") ? loadMembersCache(true) : ensureSelf()).catch(function () {});
+    var h = (location.hash || "").replace("#", "");
+    if (h && tabAllowed(h)) switchTab(h);
+  }).catch(handleErr);
+
+  window.addEventListener("hashchange", function () {
+    var h = (location.hash || "").replace("#", "");
+    if (h && tabAllowed(h) && h !== state.activeTab) switchTab(h);
+  });
+})();

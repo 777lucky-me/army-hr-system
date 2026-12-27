@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="현재 위치"><a href="/">홈</a><span class="sep">›</span><span aria-current="page">부대 안내</span></nav>
+    <h1>부대 안내</h1>
+    <p class="lead">대한민국 육군 인사행정체계의 운영 규칙 · 행정결산 일정 · 공식 19계급 · 공식 보직 24종 · 5단계 권한 체계를 안내합니다.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container grid-main-side">
+    <div class="stack">
+      <div>
+        <div class="section-head">
+          <h2>운영 규칙</h2>
+          <p class="sub">인사행정체계 서버에서 자동으로 강제 검증됩니다.</p>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>포인트 — 인사과</h3><span class="chip chip-gold">200P / 1일</span></div>
+            <p class="mb-0">인사과(<strong>hr</strong>)가 지급·차감합니다. 1인 <strong>1일 최대 200P</strong>까지 지급할 수 있으며, 한도를 초과하는 지급 요청은 서버에서 거부됩니다. 차감(-P)은 한도와 별개로 기록됩니다.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>진급 — 인사과 추천 → 대대장 최종 승인</h3><span class="chip chip-gold">기간당 2단계</span></div>
+            <p class="mb-0">기간(월요일 00:00 ~ 일요일 24:00, KST)당 <strong>최대 2단계</strong>까지 진급할 수 있습니다. 단원이 신청하면 인사과가 검토·추천하고, <strong>대대장 이상</strong>이 최종 승인/반려합니다.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>전입 — 중대장 이상 승인</h3><span class="chip chip-info">신청 → 승인 → 자동 편입</span></div>
+            <p class="mb-0">단원이 희망 부대·보직·계급을 적어 전입을 신청하면, <strong>중대장 이상</strong>의 승인으로 명부에 자동 편입되고 감사 로그가 기록됩니다.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>휴가 · 전출</h3><span class="chip chip-info">중대장: 휴가 / 대대장: 전출</span></div>
+            <p class="mb-0">휴가·전출은 본인이 신청합니다. <strong>휴가는 중대장 이상</strong>, <strong>전출은 대대장 이상</strong>이 승인/반려하며, 승인 시 인원 상태가 휴가 또는 전출로 변경됩니다.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>상벌 추천</h3><span class="chip">중대장 추천 → 대대장 심의</span></div>
+            <p class="mb-0">중대장 이상이 상(賞)·벌(罰)을 추천하고, 대대장 이상이 심의해 승인/반려합니다.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>제명 · 블랙리스트</h3><span class="chip chip-danger">대대장 이상</span></div>
+            <p class="mb-0">대대장 이상이 등록한 유효 제명 기록은 <a href="/lookup#bans">공개 조회</a>의 제명 현황에서 누구나 확인할 수 있습니다.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>행정결산 일정</h3>
+          <span class="chip chip-gold">KST 기준</span>
+        </div>
+        <ul class="schedule-list" id="guideSchedule">
+          <li class="muted">일정 불러오는 중…</li>
+        </ul>
+        <hr class="card-rule">
+        <div class="grid-3" style="gap: 10px;">
+          <div class="callout callout-gold"><strong>1차 결산</strong><br>매주 목요일 22:00 — 진급</div>
+          <div class="callout"><strong>2차 결산</strong><br>매주 일요일 22:00</div>
+          <div class="callout"><strong>기간 경계</strong><br>월요일 00:00 ~ 일요일 24:00</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-head">
+          <h2>대한민국 육군 공식 계급 <small class="muted" style="font-weight: 600; font-size: .82rem;">19단계 · 이병 ~ 대장</small></h2>
+          <p class="sub">진급은 이 사다리 기준으로 기간당 최대 2단계</p>
+        </div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th class="num">#</th><th>계급장 · 계급</th><th>계급군</th><th>계급군 내 서열</th></tr></thead>
+            <tbody id="guideRanks">
+              <tr><td colspan="4" class="muted">불러오는 중…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-head">
+          <h2>대한민국 육군 공식 보직 <small class="muted" style="font-weight: 600; font-size: .82rem;" id="positionSummaryText"></small></h2>
+          <p class="sub">보직 24종 — 자유 배정 · 조직도 연동</p>
+        </div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th class="num">#</th><th>보직</th><th>분류</th><th>적용 범위</th><th>계급 참고</th><th>보유자</th></tr></thead>
+            <tbody id="guidePositions">
+              <tr><td colspan="6" class="muted">불러오는 중…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-head">
+          <h2>5단계 역할 · 권한 체계</h2>
+          <p class="sub">모든 권한은 서버(API)에서 강제 검증됩니다</p>
+        </div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th>권한</th><th class="center">단원</th><th class="center">인사과</th><th class="center">중대장</th><th class="center">대대장</th><th class="center">총관리자</th></tr></thead>
+            <tbody id="guideMatrix">
+              <tr><td colspan="6" class="muted">불러오는 중…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small muted" style="margin-top: 8px;">권한이 없는 기능은 버튼이 잠금 표시되며, 서버로 직접 요청해도 <code>403 PERMISSION_DENIED</code>로 거부됩니다.</p>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <div class="card-head"><h3>바로가기</h3></div>
+        <div class="stack" style="gap: 8px;">
+          <a class="btn btn-outline" href="/org">조직도</a>
+          <a class="btn btn-outline" href="/lookup">공개 조회</a>
+          <a class="btn btn-outline" href="/news">육군 소식</a>
+          <a class="btn btn-primary" href="/hq">인사행정 대시보드</a>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>자료 기준</h3></div>
+        <dl class="kv">
+          <dt>편제</dt><dd>제3보병사단 군사경찰단</dd>
+          <dt>계급</dt><dd>이병 ~ 대장 (19단계)</dd>
+          <dt>보직</dt><dd>24종</dd>
+          <dt>권한</dt><dd>단원 · 인사과 · 중대장 · 대대장 · 총관리자</dd>
+          <dt>구성원</dt><dd>초기 시드 1명(총관리자 玄雪) · 회원가입 → 전입 승인으로 편입</dd>
+        </dl>
+        <hr class="card-rule">
+        <p class="small muted mb-0">{{ site.disclaimer }}</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>문의</h3></div>
+        <p class="mb-0">디스코드 서버 <strong>인사행정 채널</strong>로 문의해 주세요.</p>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/guide.js"></script>
+{% endblock %}

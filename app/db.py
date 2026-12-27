@@ -1,0 +1,301 @@
+"""SQLite 연결·스키마·초기 시드 (v2)."""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import seed_data
+from .config import settings
+
+KST = timezone(timedelta(hours=9))
+
+
+def utc_iso(dt: datetime | None = None) -> str:
+    dt = dt or datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def now_utc_iso() -> str:
+    return utc_iso()
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS units (
+  id INTEGER PRIMARY KEY,
+  slug TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  name_en TEXT,
+  parent_id INTEGER REFERENCES units(id),
+  kind TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  description TEXT
+);
+CREATE TABLE IF NOT EXISTS positions (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  category TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  rank_hint TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  description TEXT
+);
+CREATE TABLE IF NOT EXISTS members (
+  id INTEGER PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  server_nickname TEXT,
+  server_tag TEXT,
+  discord_handle TEXT,
+  discord_id TEXT,
+  verification_nickname TEXT,
+  verification_evidence TEXT,
+  joined_at TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  rank TEXT,
+  position_id INTEGER REFERENCES positions(id),
+  unit_id INTEGER REFERENCES units(id),
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '육군 본부',
+  author TEXT NOT NULL,
+  published INTEGER NOT NULL DEFAULT 1,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS points_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL REFERENCES members(id),
+  delta INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '활동',
+  granted_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_points_member_time ON points_ledger(member_id, created_at);
+CREATE TABLE IF NOT EXISTS promotions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL REFERENCES members(id),
+  from_rank TEXT NOT NULL,
+  to_rank TEXT NOT NULL,
+  steps INTEGER NOT NULL,
+  period_id TEXT NOT NULL,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  requested_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  recommended_by TEXT,
+  recommended_at TEXT,
+  recommend_note TEXT,
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_promo_member_period ON promotions(member_id, period_id);
+CREATE TABLE IF NOT EXISTS leaves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL REFERENCES members(id),
+  type TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  requested_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT
+);
+CREATE TABLE IF NOT EXISTS enlistments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  applicant_user_id INTEGER REFERENCES users(id),
+  applicant_discord_id TEXT,
+  applicant_name TEXT NOT NULL,
+  discord_handle TEXT,
+  desired_unit_id INTEGER REFERENCES units(id),
+  desired_position_id INTEGER REFERENCES positions(id),
+  desired_rank TEXT,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT,
+  created_member_id INTEGER,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recommendations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER NOT NULL REFERENCES members(id),
+  kind TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  detail TEXT,
+  recommended_by TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER REFERENCES members(id),
+  name TEXT NOT NULL,
+  discord_handle TEXT,
+  reason TEXT NOT NULL,
+  detail TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  banned_by TEXT NOT NULL,
+  banned_at TEXT NOT NULL,
+  released_by TEXT,
+  released_at TEXT,
+  release_note TEXT
+);
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_discord_id TEXT,
+  actor_name TEXT,
+  actor_tier TEXT,
+  action TEXT NOT NULL,
+  target_type TEXT,
+  target_id TEXT,
+  detail TEXT,
+  ip TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(created_at);
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  discord_id TEXT UNIQUE NOT NULL,
+  username TEXT NOT NULL,
+  global_name TEXT,
+  avatar TEXT,
+  guild_nick TEXT,
+  in_guild INTEGER NOT NULL DEFAULT 0,
+  guild_roles TEXT,
+  tier TEXT NOT NULL DEFAULT 'member',
+  linked_member_id INTEGER REFERENCES members(id),
+  auth_type TEXT NOT NULL DEFAULT 'discord',
+  password_hash TEXT,
+  consented_at TEXT,
+  consent_version TEXT,
+  is_demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  last_login_at TEXT
+);
+CREATE TABLE IF NOT EXISTS login_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id),
+  discord_id TEXT,
+  username TEXT,
+  action TEXT NOT NULL,
+  ip TEXT,
+  user_agent TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_time ON login_logs(created_at);
+CREATE TABLE IF NOT EXISTS role_mappings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tier TEXT NOT NULL,
+  discord_role_id TEXT NOT NULL,
+  label TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(tier, discord_role_id)
+);
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+"""
+
+
+def connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(settings.DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+@contextmanager
+def db():
+    conn = connect()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    """스키마 생성 + 최초 1회 시드 + 환경변수 역할 매핑 동기화."""
+    Path(settings.DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+    conn = connect()
+    try:
+        conn.executescript(SCHEMA)
+        row = conn.execute("SELECT value FROM meta WHERE key='seed_version'").fetchone()
+        if row is None or row["value"] != seed_data.SEED_VERSION:
+            _seed(conn)
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('seed_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (seed_data.SEED_VERSION,),
+            )
+        _sync_env_role_mappings(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _sync_env_role_mappings(conn: sqlite3.Connection) -> None:
+    """환경변수의 DISCORD_*_ROLE_IDS 를 role_mappings 에 반영(이미 있으면 유지)."""
+    now = now_utc_iso()
+    for tier in seed_data.ROLE_MAPPING_TIERS:
+        for rid in settings.env_role_ids(tier):
+            conn.execute(
+                "INSERT OR IGNORE INTO role_mappings(tier, discord_role_id, label, created_at) VALUES(?,?,?,?)",
+                (tier, str(rid), "ENV", now),
+            )
+
+
+def _seed(conn: sqlite3.Connection) -> None:
+    now = now_utc_iso()
+    for rid, name, category, scope, rank_hint, sort_order, desc in seed_data.POSITIONS:
+        conn.execute(
+            "INSERT OR IGNORE INTO positions(id, name, category, scope, rank_hint, sort_order, description) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (rid, name, category, scope, rank_hint, sort_order, desc),
+        )
+    for uid, slug, name, name_en, parent, kind, sort_order, desc in seed_data.UNITS:
+        conn.execute(
+            "INSERT OR IGNORE INTO units(id, slug, name, name_en, parent_id, kind, sort_order, description) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (uid, slug, name, name_en, parent, kind, sort_order, desc),
+        )
+    for (mid, display_name, nickname, tag, handle, verif, evidence, joined,
+         rank, position_id, unit_id, note) in seed_data.MEMBERS:
+        conn.execute(
+            "INSERT OR IGNORE INTO members(id, display_name, server_nickname, server_tag, discord_handle, "
+            "verification_nickname, verification_evidence, joined_at, status, rank, position_id, unit_id, note, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (mid, display_name, nickname, tag, handle, verif, evidence, joined,
+             "active", rank, position_id, unit_id, note, now),
+        )
+    existing = conn.execute("SELECT COUNT(*) AS c FROM notices").fetchone()["c"]
+    if existing == 0:
+        for n in seed_data.NOTICES:
+            conn.execute(
+                "INSERT INTO notices(title, body, category, author, published, pinned, created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (n["title"], n["body"], n["category"], n["author"], n["published"], n["pinned"], n["created_at"]),
+            )

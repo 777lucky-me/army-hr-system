@@ -1,0 +1,123 @@
+"""화면(HTML) 라우트 — 서버 렌더링 셸 + /api/* 데이터로 프론트에서 채움."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from . import auth, rules, seed_data
+from .config import settings
+
+router = APIRouter()
+templates = Jinja2Templates(directory=str(settings.BASE_DIR / "templates"))
+
+
+def _ctx(request: Request, user: dict | None, active: str, title: str, **extra) -> dict:
+    return {
+        "request": request,
+        "user": user,
+        "active": active,
+        "page_title": title,
+        "site": seed_data.BRAND,
+        "demo_mode": settings.DEMO_MODE,
+        "oauth_ready": settings.oauth_ready,
+        "consent_version": auth.CONSENT_VERSION,
+        "year": 2026,
+        "tier_labels": rules.TIER_LABELS,
+        **extra,
+    }
+
+
+@router.get("/")
+def page_home(request: Request, user: dict | None = Depends(auth.get_optional_user)):
+    return templates.TemplateResponse(request, "index.html", _ctx(request, user, "home", "육군 소개"))
+
+
+@router.get("/news")
+def page_news(request: Request, user: dict | None = Depends(auth.get_optional_user)):
+    return templates.TemplateResponse(request, "news.html", _ctx(request, user, "news", "육군 소식"))
+
+
+@router.get("/news/{notice_id}")
+def page_news_detail(notice_id: int, request: Request, user: dict | None = Depends(auth.get_optional_user)):
+    return templates.TemplateResponse(
+        request, "news_detail.html", _ctx(request, user, "news", "소식 상세", notice_id=notice_id)
+    )
+
+
+@router.get("/guide")
+def page_guide(request: Request, user: dict | None = Depends(auth.get_optional_user)):
+    return templates.TemplateResponse(request, "guide.html", _ctx(request, user, "guide", "부대 안내"))
+
+
+@router.get("/org")
+def page_org(request: Request, user: dict | None = Depends(auth.get_optional_user)):
+    return templates.TemplateResponse(request, "org.html", _ctx(request, user, "org", "조직도"))
+
+
+@router.get("/units/{slug}")
+def page_unit(slug: str, request: Request, user: dict | None = Depends(auth.get_optional_user)):
+    return templates.TemplateResponse(request, "unit.html", _ctx(request, user, "org", "부대 상세", slug=slug))
+
+
+@router.get("/lookup")
+def page_lookup(request: Request, user: dict | None = Depends(auth.get_optional_user)):
+    return templates.TemplateResponse(request, "lookup.html", _ctx(request, user, "lookup", "공개 조회"))
+
+
+@router.get("/login")
+def page_login(request: Request, user: dict | None = Depends(auth.get_optional_user), next: str = "/hq",
+               error: str | None = None, notice: str | None = None):
+    if user and user.get("consented_at"):
+        return RedirectResponse(auth.clean_next(next, "/hq"), status_code=302)
+    demo_accounts = [
+        {"tier": t, "label": rules.TIER_LABELS[t], "description": rules.TIER_DESCRIPTIONS[t],
+         "blurb": auth.DEMO_ACCOUNTS[t]["blurb"], "icon": auth.DEMO_ACCOUNTS[t]["icon"]}
+        for t in auth.DEMO_ACCOUNTS
+    ] if settings.DEMO_MODE else []
+    return templates.TemplateResponse(
+        request, "login.html",
+        _ctx(request, user, "login", "로그인", next_url=auth.clean_next(next, "/hq"), error=error, notice=notice,
+             redirect_uri=settings.DISCORD_REDIRECT_URI, client_id=settings.DISCORD_CLIENT_ID,
+             demo_accounts=demo_accounts),
+    )
+
+
+@router.get("/register")
+def page_register(request: Request, user: dict | None = Depends(auth.get_optional_user), next: str = "/hq"):
+    if user and user.get("consented_at"):
+        return RedirectResponse(auth.clean_next(next, "/hq"), status_code=302)
+    return templates.TemplateResponse(
+        request, "register.html",
+        _ctx(request, user, "login", "회원가입", next_url=auth.clean_next(next, "/hq")),
+    )
+
+
+@router.get("/consent")
+def page_consent(request: Request, user: dict | None = Depends(auth.get_optional_user), next: str = "/hq"):
+    if not user:
+        return RedirectResponse("/login?next=" + auth.clean_next(next, "/hq"), status_code=302)
+    return templates.TemplateResponse(
+        request, "consent.html",
+        _ctx(request, user, "login", "이용약관 및 개인정보 동의", next_url=auth.clean_next(next, "/hq")),
+    )
+
+
+@router.get("/terms")
+def page_terms(request: Request, user: dict | None = Depends(auth.get_optional_user), tab: str = "terms"):
+    return templates.TemplateResponse(request, "terms.html", _ctx(request, user, "", "이용약관 및 개인정보처리방침", tab=tab))
+
+
+@router.get("/hq")
+def page_hq(request: Request, user: dict | None = Depends(auth.get_optional_user)):
+    if not user:
+        return RedirectResponse("/login?next=/hq", status_code=302)
+    if not user.get("consented_at"):
+        return RedirectResponse("/consent?next=/hq", status_code=302)
+    return templates.TemplateResponse(request, "hq.html", _ctx(request, user, "hq", "인사행정 대시보드"))
+
+
+@router.get("/healthz")
+def healthz():
+    return JSONResponse({"status": "ok", "demo_mode": settings.DEMO_MODE, "oauth_ready": settings.oauth_ready,
+                         "app": "army-hr-v2"})

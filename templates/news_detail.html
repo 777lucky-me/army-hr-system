@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="현재 위치"><a href="/">홈</a><span class="sep">›</span><a href="/news">육군 소식</a><span class="sep">›</span><span aria-current="page">소식 상세</span></nav>
+    <h1 id="ndTitle">소식 상세</h1>
+    <p class="lead" id="ndMeta">불러오는 중…</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container" style="max-width: 880px;">
+    <article class="card" id="ndArticle">
+      <div class="empty"><strong>소식을 불러오는 중…</strong></div>
+    </article>
+    <div class="btn-row" style="margin-top: 16px;">
+      <a class="btn btn-outline" href="/news">← 육군 소식 목록</a>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>window.AHR_NOTICE_ID = {{ notice_id }};</script>
+<script src="/static/js/news_detail.js"></script>
+{% endblock %}

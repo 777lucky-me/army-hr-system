@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="현재 위치"><a href="/">홈</a><span class="sep">›</span><span aria-current="page">공개 조회</span></nav>
+    <h1>공개 조회</h1>
+    <p class="lead">닉네임으로 계급·보직·소속 부대·제명 여부를 조회합니다.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <nav class="tabs" id="lookupTabs" role="tablist" aria-label="조회 구분">
+      <button class="tab is-active" type="button" role="tab" data-tab="people" id="tabPeople">인원 조회</button>
+      <button class="tab" type="button" role="tab" data-tab="bans" id="tabBans">제명 현황 <span class="count" id="banCount">0</span></button>
+    </nav>
+
+    <div id="panelPeople" class="grid-main-side" role="tabpanel" aria-labelledby="tabPeople">
+      <div>
+        <form class="lookup-form card" id="lookupForm" style="margin-bottom: 16px;" role="search">
+          <div class="field">
+            <label for="lookupQuery">닉네임</label>
+            <input type="search" id="lookupQuery" name="q" placeholder="표시명 · 서버 태그 · 인증 닉네임의 일부" autocomplete="off">
+            <span class="hint">닉네임의 일부만 입력해도 됩니다. 2글자 이상 입력하십시오.</span>
+          </div>
+          <button class="btn btn-primary" type="submit">조회</button>
+        </form>
+        <div class="result-head" id="lookupResultHead"></div>
+        <div class="lookup-results" id="lookupResults" aria-live="polite">
+          <div class="empty"><strong>닉네임을 2글자 이상 입력해 조회하세요</strong><span>등록된 제3보병사단 군사경찰단 구성원의 공개 정보만 표시됩니다.</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>공개 범위</h3></div>
+        <p class="small">표시명 · 서버 태그 · 인증 닉네임 · 계급 · 보직 · 소속(편제) · 제명 여부만 공개합니다.</p>
+        <p class="small mb-0 muted">디스코드 ID · 접속 기록 · 포인트 내역 · 감사 로그는 공개하지 않습니다.</p>
+        <hr class="card-rule">
+        <p class="small muted mb-0">본인 정보의 수정이 필요하면 디스코드 서버 인사행정 채널로 문의해 주세요.</p>
+      </div>
+    </div>
+
+    <div id="panelBans" role="tabpanel" aria-labelledby="tabBans" hidden>
+      <div class="row" style="margin-bottom: 14px; justify-content: space-between;">
+        <p class="small muted mb-0" id="bansNotice">공개 제명 현황입니다.</p>
+        <button class="btn btn-sm btn-outline" type="button" id="bansRefresh">새로고침</button>
+      </div>
+      <div id="bansResults" aria-live="polite">
+        <div class="empty"><strong>불러오는 중…</strong></div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/lookup.js"></script>
+{% endblock %}

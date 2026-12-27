@@ -1,0 +1,450 @@
+"""공용 조회·직렬화 헬퍼 (v2)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any
+
+from . import rules, seed_data
+
+STATUS_LABELS = {
+    "pending": "전입 대기",
+    "active": "재적",
+    "vacation": "휴가",
+    "transferred": "전출",
+    "banned": "제명",
+}
+
+VALID_UNIT_KINDS = ("root", "headquarters", "division", "command", "corps", "staff", "detachment", "battalion", "company", "platoon")
+
+
+def rows_to_list(rows) -> list[dict]:
+    return [dict(r) for r in rows]
+
+
+# ── 계급·보직·부대 ───────────────────────────────────────────────────────
+def rank_dict(rank: str | None) -> dict | None:
+    if not rank:
+        return None
+    return {
+        "name": rank,
+        "group": rules.RANK_GROUP_OF.get(rank),
+        "level": rules.RANK_LEVEL_OF.get(rank),
+        "index": rules.RANK_INDEX_OF.get(rank),
+    }
+
+
+def position_of(conn: sqlite3.Connection, position_id: int | None) -> dict | None:
+    if position_id is None:
+        return None
+    r = conn.execute("SELECT * FROM positions WHERE id = ?", (position_id,)).fetchone()
+    if r is None:
+        return None
+    return {
+        "id": r["id"],
+        "name": r["name"],
+        "category": r["category"],
+        "scope": r["scope"],
+        "scope_label": seed_data.POSITION_SCOPE_LABELS.get(r["scope"], r["scope"]),
+        "rank_hint": r["rank_hint"],
+        "description": r["description"],
+    }
+
+
+def unit_of(conn: sqlite3.Connection, unit_id: int | None) -> dict | None:
+    if unit_id is None:
+        return None
+    r = conn.execute("SELECT * FROM units WHERE id = ?", (unit_id,)).fetchone()
+    if r is None:
+        return None
+    return {
+        "id": r["id"],
+        "slug": r["slug"],
+        "name": r["name"],
+        "name_en": r["name_en"],
+        "kind": r["kind"],
+        "kind_label": seed_data.UNIT_KIND_LABELS.get(r["kind"], r["kind"]),
+    }
+
+
+def unit_chain(conn: sqlite3.Connection, unit_id: int | None) -> list[dict]:
+    """루트 → 소속 부대 순서의 상위 부대 목록."""
+    chain: list[dict] = []
+    seen: set[int] = set()
+    cur = unit_id
+    while cur is not None and cur not in seen:
+        seen.add(cur)
+        row = conn.execute("SELECT id, slug, name, kind, parent_id FROM units WHERE id = ?", (cur,)).fetchone()
+        if row is None:
+            break
+        chain.append({"id": row["id"], "slug": row["slug"], "name": row["name"], "kind": row["kind"]})
+        cur = row["parent_id"]
+    chain.reverse()
+    return chain
+
+
+def unit_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM units ORDER BY sort_order, id").fetchall()
+
+
+def _children_map(conn: sqlite3.Connection) -> dict[int | None, list[sqlite3.Row]]:
+    children: dict[int | None, list[sqlite3.Row]] = {}
+    for u in unit_rows(conn):
+        children.setdefault(u["parent_id"], []).append(u)
+    return children
+
+
+def subtree_ids(conn: sqlite3.Connection, unit_id: int) -> list[int]:
+    children = _children_map(conn)
+    out: list[int] = []
+    stack = [unit_id]
+    while stack:
+        cur = stack.pop()
+        out.append(cur)
+        for ch in children.get(cur, []):
+            stack.append(ch["id"])
+    return out
+
+
+def unit_direct_members(conn: sqlite3.Connection, unit_id: int) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM members WHERE unit_id = ? ORDER BY id", (unit_id,)).fetchall()
+
+
+def member_brief(conn: sqlite3.Connection, row: sqlite3.Row, with_points: bool = False) -> dict[str, Any]:
+    pos = position_of(conn, row["position_id"])
+    unit = unit_of(conn, row["unit_id"])
+    data: dict[str, Any] = {
+        "id": row["id"],
+        "display_name": row["display_name"],
+        "server_nickname": row["server_nickname"],
+        "server_tag": row["server_tag"],
+        "discord_handle": row["discord_handle"],
+        "discord_id": row["discord_id"],
+        "verification_nickname": row["verification_nickname"],
+        "joined_at": row["joined_at"],
+        "status": row["status"],
+        "status_label": STATUS_LABELS.get(row["status"], row["status"]),
+        "rank": row["rank"],
+        "rank_info": rank_dict(row["rank"]),
+        "position": pos,
+        "unit": unit,
+        "unit_chain": unit_chain(conn, row["unit_id"]),
+        "unit_path": " › ".join(u["name"] for u in unit_chain(conn, row["unit_id"])) if row["unit_id"] else None,
+    }
+    if with_points:
+        data["points"] = points_summary(conn, row["id"])
+    return data
+
+
+def member_full(conn: sqlite3.Connection, row: sqlite3.Row, now=None) -> dict:
+    data = member_brief(conn, row, with_points=True)
+    data["note"] = row["note"]
+    data["verification_evidence"] = row["verification_evidence"]
+    pid = rules.period_id(now)
+    data["period"] = {
+        "period_id": pid,
+        "steps_used": period_steps_used(conn, row["id"], pid),
+        "max_steps": rules.PROMOTION_MAX_STEPS_PER_PERIOD,
+    }
+    data["active_ban"] = None
+    ban = conn.execute(
+        "SELECT id, reason, detail, banned_at, banned_by FROM bans WHERE member_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+        (row["id"],),
+    ).fetchone()
+    if ban:
+        data["active_ban"] = dict(ban)
+    return data
+
+
+def member_public(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    ban = conn.execute(
+        "SELECT id, reason, banned_at FROM bans WHERE status='active' AND "
+        "(member_id = ? OR LOWER(name) = LOWER(?)) ORDER BY id DESC LIMIT 1",
+        (row["id"], row["display_name"]),
+    ).fetchone()
+    pos = position_of(conn, row["position_id"])
+    unit = unit_of(conn, row["unit_id"])
+    return {
+        "id": row["id"],
+        "display_name": row["display_name"],
+        "server_nickname": row["server_nickname"],
+        "server_tag": row["server_tag"],
+        "verification_nickname": row["verification_nickname"],
+        "joined_at": row["joined_at"],
+        "status": row["status"],
+        "status_label": STATUS_LABELS.get(row["status"], row["status"]),
+        "rank": row["rank"],
+        "rank_info": rank_dict(row["rank"]),
+        "position": ({"id": pos["id"], "name": pos["name"], "scope": pos["scope"]} if pos else None),
+        "unit": unit,
+        "unit_chain": unit_chain(conn, row["unit_id"]),
+        "is_banned": bool(ban) or row["status"] == "banned",
+        "ban": dict(ban) if ban else None,
+    }
+
+
+# ── 포인트 ────────────────────────────────────────────────────────────────
+def points_summary(conn: sqlite3.Connection, member_id: int, now=None) -> dict:
+    total = conn.execute(
+        "SELECT COALESCE(SUM(delta),0) AS s FROM points_ledger WHERE member_id=?", (member_id,)
+    ).fetchone()["s"]
+    start_iso, end_iso = rules.kst_day_bounds_utc(now)
+    today_granted = conn.execute(
+        "SELECT COALESCE(SUM(delta),0) AS s FROM points_ledger "
+        "WHERE member_id=? AND delta > 0 AND created_at >= ? AND created_at < ?",
+        (member_id, start_iso, end_iso),
+    ).fetchone()["s"]
+    remaining = max(0, rules.DAILY_POINT_LIMIT - int(today_granted))
+    return {
+        "total": int(total),
+        "today_granted": int(today_granted),
+        "daily_limit": rules.DAILY_POINT_LIMIT,
+        "remaining_today": remaining,
+    }
+
+
+def period_steps_used(
+    conn: sqlite3.Connection, member_id: int, pid: str, exclude_id: int | None = None, include_pending: bool = True
+) -> int:
+    statuses = ("pending", "recommended", "approved") if include_pending else ("approved",)
+    placeholders = ",".join("?" for _ in statuses)
+    sql = (
+        f"SELECT COALESCE(SUM(steps),0) AS s FROM promotions WHERE member_id=? AND period_id=? "
+        f"AND status IN ({placeholders})"
+    )
+    params: list[Any] = [member_id, pid, *statuses]
+    if exclude_id is not None:
+        sql += " AND id != ?"
+        params.append(exclude_id)
+    return int(conn.execute(sql, tuple(params)).fetchone()["s"])
+
+
+# ── 보직 현황 ─────────────────────────────────────────────────────────────
+def position_holders(conn: sqlite3.Connection) -> dict[int, list[dict]]:
+    rows = conn.execute(
+        "SELECT m.id AS member_id, m.display_name, m.server_tag, m.rank, m.position_id, u.name AS unit_name "
+        "FROM members m LEFT JOIN units u ON u.id = m.unit_id WHERE m.position_id IS NOT NULL ORDER BY m.id"
+    ).fetchall()
+    holders: dict[int, list[dict]] = {}
+    for r in rows:
+        holders.setdefault(r["position_id"], []).append({
+            "id": r["member_id"],
+            "display_name": r["display_name"],
+            "server_tag": r["server_tag"],
+            "rank": r["rank"],
+            "rank_info": rank_dict(r["rank"]),
+            "unit_name": r["unit_name"],
+        })
+    return holders
+
+
+def position_summary(conn: sqlite3.Connection) -> dict:
+    total = conn.execute("SELECT COUNT(*) AS c FROM positions").fetchone()["c"]
+    holders = position_holders(conn)
+    filled = sum(1 for pid in holders if holders[pid])
+    return {
+        "total": total,
+        "filled": filled,
+        "vacant": total - filled,
+        "fill_rate": round(filled / total * 100, 1) if total else 0.0,
+    }
+
+
+def command_positions(conn: sqlite3.Connection) -> list[dict]:
+    holders = position_holders(conn)
+    out = []
+    for pid in seed_data.COMMAND_POSITION_IDS:
+        r = conn.execute("SELECT id, name, scope, rank_hint FROM positions WHERE id=?", (pid,)).fetchone()
+        if not r:
+            continue
+        hs = holders.get(pid, [])
+        out.append({
+            "position_id": pid,
+            "position_name": r["name"],
+            "scope": r["scope"],
+            "scope_label": seed_data.POSITION_SCOPE_LABELS.get(r["scope"], r["scope"]),
+            "rank_hint": r["rank_hint"],
+            "filled": bool(hs),
+            "holders": hs,
+        })
+    return out
+
+
+def unit_payload(conn: sqlite3.Connection, unit: sqlite3.Row) -> dict:
+    direct = unit_direct_members(conn, unit["id"])
+    sub_ids = subtree_ids(conn, unit["id"])
+    placeholders = ",".join("?" for _ in sub_ids)
+    total = int(conn.execute(f"SELECT COUNT(*) AS c FROM members WHERE unit_id IN ({placeholders})", tuple(sub_ids)).fetchone()["c"])
+    members = []
+    for m in direct:
+        pos = position_of(conn, m["position_id"])
+        members.append({
+            "id": m["id"],
+            "display_name": m["display_name"],
+            "server_tag": m["server_tag"],
+            "status": m["status"],
+            "status_label": STATUS_LABELS.get(m["status"], m["status"]),
+            "rank": m["rank"],
+            "rank_info": rank_dict(m["rank"]),
+            "position_name": pos["name"] if pos else None,
+        })
+    return {
+        "id": unit["id"],
+        "slug": unit["slug"],
+        "name": unit["name"],
+        "name_en": unit["name_en"],
+        "parent_id": unit["parent_id"],
+        "kind": unit["kind"],
+        "kind_label": seed_data.UNIT_KIND_LABELS.get(unit["kind"], unit["kind"]),
+        "sort_order": unit["sort_order"],
+        "description": unit["description"],
+        "member_count": len(members),
+        "total_count": total,
+        "members": members,
+    }
+
+
+def org_tree(conn: sqlite3.Connection) -> dict:
+    """조직도 트리 — 대한민국 육군 → [육군본부, 제3보병사단 → (사단 본부, 군사경찰단 → ...)]."""
+    units = [unit_payload(conn, u) for u in unit_rows(conn)]
+    by_id = {u["id"]: {**u, "children": []} for u in units}
+    root = None
+    for u in units:
+        node = by_id[u["id"]]
+        if u["parent_id"] is None:
+            root = node
+        else:
+            parent = by_id.get(u["parent_id"])
+            if parent is not None:
+                parent["children"].append(node)
+    for node in by_id.values():
+        node["children"].sort(key=lambda x: x["sort_order"])
+
+    field_units = [u for u in units if u["kind"] != "root"]
+    total_members = conn.execute("SELECT COUNT(*) AS c FROM members").fetchone()["c"]
+    unassigned = conn.execute("SELECT COUNT(*) AS c FROM members WHERE unit_id IS NULL").fetchone()["c"]
+    return {
+        "root": root,
+        "command_positions": command_positions(conn),
+        "summary": {
+            "total_members": total_members,
+            "unit_count": len(field_units),
+            "unassigned_members": unassigned,
+            "position_summary": position_summary(conn),
+            "kind_counts": {
+                k: sum(1 for u in field_units if u["kind"] == k)
+                for k in ("battalion", "company", "platoon", "detachment", "staff")
+            },
+        },
+    }
+
+
+# ── 기록 직렬화 ───────────────────────────────────────────────────────────
+def promotion_dict(r) -> dict:
+    d = dict(r)
+    d["created_at_kst"] = rules.format_kst(r["created_at"])
+    d["recommended_at_kst"] = rules.format_kst(r["recommended_at"]) if "recommended_at" in d else None
+    d["reviewed_at_kst"] = rules.format_kst(r["reviewed_at"])
+    return d
+
+
+def leave_dict(r) -> dict:
+    d = dict(r)
+    d["created_at_kst"] = rules.format_kst(r["created_at"])
+    d["reviewed_at_kst"] = rules.format_kst(r["reviewed_at"])
+    return d
+
+
+def enlistment_dict(r) -> dict:
+    d = dict(r)
+    d["created_at_kst"] = rules.format_kst(r["created_at"])
+    d["reviewed_at_kst"] = rules.format_kst(r["reviewed_at"])
+    return d
+
+
+def recommendation_dict(r) -> dict:
+    d = dict(r)
+    d["created_at_kst"] = rules.format_kst(r["created_at"])
+    d["reviewed_at_kst"] = rules.format_kst(r["reviewed_at"])
+    return d
+
+
+# ── 로그 ─────────────────────────────────────────────────────────────────
+def audit(
+    conn: sqlite3.Connection,
+    actor: dict | None,
+    action: str,
+    target_type: str | None = None,
+    target_id: Any = None,
+    detail: Any = None,
+    ip: str | None = None,
+) -> None:
+    conn.execute(
+        "INSERT INTO audit_logs(actor_discord_id, actor_name, actor_tier, action, target_type, target_id, detail, ip, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (
+            actor.get("discord_id") if actor else None,
+            actor.get("display_name") if actor else "system",
+            actor.get("tier") if actor else None,
+            action,
+            target_type,
+            None if target_id is None else str(target_id),
+            None if detail is None else (detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)),
+            ip,
+            rules.iso(rules.now_utc()),
+        ),
+    )
+
+
+def login_log(
+    conn: sqlite3.Connection,
+    user: dict | None,
+    action: str,
+    ip: str | None = None,
+    user_agent: str | None = None,
+    detail: str | None = None,
+) -> None:
+    conn.execute(
+        "INSERT INTO login_logs(user_id, discord_id, username, action, ip, user_agent, detail, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (
+            user.get("id") if user else None,
+            user.get("discord_id") if user else None,
+            user.get("username") if user else None,
+            action,
+            ip,
+            (user_agent or "")[:300],
+            detail,
+            rules.iso(rules.now_utc()),
+        ),
+    )
+
+
+def serialize_user(row: sqlite3.Row) -> dict:
+    try:
+        guild_roles = json.loads(row["guild_roles"]) if row["guild_roles"] else []
+    except ValueError:
+        guild_roles = []
+    display = row["global_name"] or row["guild_nick"] or row["username"]
+    tier = row["tier"]
+    return {
+        "id": row["id"],
+        "discord_id": row["discord_id"],
+        "username": row["username"],
+        "global_name": row["global_name"],
+        "guild_nick": row["guild_nick"],
+        "display_name": display,
+        "avatar": row["avatar"],
+        "in_guild": bool(row["in_guild"]),
+        "guild_roles": guild_roles,
+        "tier": tier,
+        "tier_label": rules.TIER_LABELS.get(tier, tier),
+        "permissions": rules.permissions_for(tier),
+        "linked_member_id": row["linked_member_id"] if "linked_member_id" in row.keys() else None,
+        "consented_at": row["consented_at"],
+        "consent_version": row["consent_version"],
+        "is_demo": bool(row["is_demo"]),
+        "auth_type": (row["auth_type"] if "auth_type" in row.keys() else "discord") or "discord",
+        "created_at": row["created_at"],
+        "last_login_at": row["last_login_at"],
+    }

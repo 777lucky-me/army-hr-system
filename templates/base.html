@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{ page_title }} — 대한민국 육군 인사행정체계</title>
+  <meta name="description" content="대한민국 육군 인사행정체계 — 제3보병사단 군사경찰단(3사단 군경) 공식 편제 기반 육군 통합 인사행정 포털. 육군 소개, 육군 소식, 부대 안내, 조직도, 공개 조회, 인사행정 대시보드.">
+  <meta name="color-scheme" content="light dark">
+  <script>try{var t=localStorage.getItem('army-hr-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body data-page="{{ active }}">
+<a class="skip-link" href="#main">본문 바로가기</a>
+{% if demo_mode %}
+<div class="demo-bar" role="note">
+  <span><strong>DEMO MODE</strong> — 초기 시드 계정(총관리자 玄雪)으로 바로 체험할 수 있습니다. 다른 역할은 회원가입 후 권한을 부여하세요.</span>
+  <span class="demo-bar-sub">운영 서버에서는 <code>DEMO_MODE=false</code>로 전환하세요.</span>
+</div>
+{% endif %}
+<header class="site-header">
+  <div class="header-inner container">
+    <a class="brand" href="/" aria-label="대한민국 육군 인사행정체계 홈">
+      <svg class="emblem" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
+        <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
+        <polyline points="20,48 32,42 44,48" fill="none" stroke="currentColor" stroke-width="2" opacity=".7" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="brand-text">
+        <strong>대한민국 육군 인사행정체계</strong>
+        <small>Republic of Korea Army · Integrated HR System</small>
+      </span>
+    </a>
+
+    <nav class="main-nav" id="mainNav" aria-label="공홈 메뉴">
+      <a href="/" class="{{ 'is-active' if active == 'home' else '' }}">육군 소개</a>
+      <a href="/news" class="{{ 'is-active' if active == 'news' else '' }}">육군 소식</a>
+      <a href="/guide" class="{{ 'is-active' if active == 'guide' else '' }}">부대 안내</a>
+      <a href="/org" class="{{ 'is-active' if active == 'org' else '' }}">조직도</a>
+      <a href="/lookup" class="{{ 'is-active' if active == 'lookup' else '' }}">공개 조회</a>
+      <a href="/hq" class="nav-hq {{ 'is-active' if active == 'hq' else '' }}">인사행정</a>
+    </nav>
+
+    <div class="header-actions">
+      <button class="icon-btn" id="sfxToggle" type="button" aria-label="효과음 끄기" aria-pressed="false" title="효과음 끄기"><span class="sfx-icon" aria-hidden="true">🔊</span></button>
+      <button class="icon-btn" id="themeToggle" type="button" aria-label="어두운 화면으로 전환" title="어두운 화면으로 전환"><span class="theme-icon" aria-hidden="true">🌙</span></button>
+      {% if user %}
+        <a class="btn btn-sm btn-gold header-user" href="/hq" title="인사행정 대시보드">{{ user.display_name }} <span class="tier-chip tier-{{ user.tier }}">{{ user.tier_label }}</span></a>
+        <button class="btn btn-sm btn-ghost" id="logoutBtn" type="button">로그아웃</button>
+      {% else %}
+        <a class="btn btn-sm btn-gold" href="/login">로그인</a>
+      {% endif %}
+      <button class="icon-btn nav-toggle" id="navToggle" type="button" aria-label="메뉴 열기" aria-expanded="false" aria-controls="mainNav">☰</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+{% block content %}{% endblock %}
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-grid">
+    <div class="footer-col footer-brand">
+      <div class="footer-logo">
+        <svg class="emblem" viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
+          <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
+        </svg>
+        <div><strong>대한민국 육군 인사행정체계</strong><br><small>Republic of Korea Army · Integrated HR System</small></div>
+      </div>
+      <p class="footer-slogan">“{{ site.slogan }}”</p>
+      <ul class="footer-plain">
+        <li><strong>대표 편제</strong> 육군본부 → 제3보병사단 → 제3보병사단 군사경찰단</li>
+        <li><strong>계급</strong> 이병 ~ 대장 (19단계) · <strong>보직</strong> 24종</li>
+        <li><strong>설립</strong> {{ site.established }}</li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h4>바로가기</h4>
+      <ul class="footer-links">
+        <li><a href="/">육군 소개</a></li>
+        <li><a href="/news">육군 소식</a></li>
+        <li><a href="/guide">부대 안내</a></li>
+        <li><a href="/org">조직도</a></li>
+        <li><a href="/lookup">공개 조회</a></li>
+        <li><a href="/hq">인사행정 대시보드</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h4>약관 · 정책</h4>
+      <ul class="footer-links">
+        <li><a href="/terms?tab=terms">이용약관</a></li>
+        <li><a href="/terms?tab=privacy">개인정보처리방침</a></li>
+        <li><a href="/consent">개인정보·약관 동의</a></li>
+        <li><a href="/login">로그인</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <span>© {{ year }} 대한민국 육군 인사행정체계 (ROKA HR v2). All rights reserved.</span>
+    <span class="disclaimer">{{ site.disclaimer }}</span>
+  </div>
+</footer>
+
+<div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+<script src="/static/js/fx.js"></script>
+<script src="/static/js/common.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

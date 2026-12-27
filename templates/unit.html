@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="현재 위치" id="unitBreadcrumb">
+      <a href="/">홈</a><span class="sep">›</span><a href="/org">조직도</a><span class="sep">›</span><span aria-current="page">부대 상세</span>
+    </nav>
+    <h1 id="unitName">부대 상세</h1>
+    <p class="lead" id="unitLead">불러오는 중…</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container grid-main-side">
+    <div class="stack">
+      <div class="card">
+        <div class="card-head"><h3>부대 소개</h3><span class="chip chip-navy" id="unitKind">—</span></div>
+        <p id="unitDesc" class="mb-0">불러오는 중…</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>직속 인원</h3><span class="chip" id="unitMemberCount">0명</span></div>
+        <div id="unitMembers" class="row" style="gap: 8px;">
+          <span class="muted small">불러오는 중…</span>
+        </div>
+      </div>
+      <div class="card" id="unitChildrenCard" hidden>
+        <div class="card-head"><h3>하위 부대</h3></div>
+        <div id="unitChildren" class="stack" style="gap: 8px;"></div>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="card">
+        <div class="card-head"><h3>부대 정보</h3></div>
+        <dl class="kv" id="unitInfo">
+          <dt>이름</dt><dd>—</dd>
+        </dl>
+        <hr class="card-rule">
+        <div class="btn-row">
+          <a class="btn btn-outline btn-sm" href="/org">← 조직도</a>
+          <a class="btn btn-outline btn-sm" href="/lookup">공개 조회</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>window.AHR_UNIT_SLUG = "{{ slug }}";</script>
+<script src="/static/js/unit.js"></script>
+{% endblock %}

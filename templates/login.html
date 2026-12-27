@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="auth-wrap">
+  <div class="auth-card">
+    <svg class="auth-emblem" viewBox="0 0 64 64" aria-hidden="true">
+      <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
+    </svg>
+    <h1>인사행정체계 로그인</h1>
+    <p class="auth-sub">대한민국 육군 · 제3보병사단 군사경찰단</p>
+
+    {% if notice == 'demo' %}
+      <div class="callout callout-info" style="margin-bottom: 14px;">디스코드 OAuth가 설정되지 않아 로그인 화면으로 안내했습니다.</div>
+    {% endif %}
+    {% if error %}
+      {% if error == 'discord_denied' %}
+        <div class="error-box" style="margin-bottom: 14px;">디스코드 인증이 취소되었습니다. 다시 시도해 주세요.</div>
+      {% elif error == 'invalid_state' %}
+        <div class="error-box" style="margin-bottom: 14px;">보안 상태 값이 일치하지 않습니다. 다시 로그인해 주세요.</div>
+      {% else %}
+        <div class="error-box" style="margin-bottom: 14px;">로그인에 실패했습니다. 잠시 후 다시 시도해 주세요. ({{ error }})</div>
+      {% endif %}
+    {% endif %}
+
+    <form id="localLoginForm" class="form-grid" autocomplete="on" style="margin-bottom: 4px;">
+      <div class="field full">
+        <label for="loginId">아이디</label>
+        <input type="text" id="loginId" name="username" autocomplete="username" placeholder="회원가입 때 만든 아이디 (영문·숫자·_)" required>
+      </div>
+      <div class="field full">
+        <label for="loginPassword">비밀번호</label>
+        <input type="password" id="loginPassword" name="password" autocomplete="current-password" placeholder="비밀번호" required>
+      </div>
+      <div class="full btn-row">
+        <button class="btn btn-primary btn-lg" type="submit" id="loginSubmit" style="width: 100%;">로그인</button>
+      </div>
+    </form>
+
+    <div class="auth-or"><span>또는</span></div>
+
+    <a class="btn btn-discord btn-lg" href="/auth/discord?next={{ next_url | urlencode }}">디스코드로 로그인</a>
+    {% if not oauth_ready %}
+      <p class="small muted" style="margin-top: 10px;">디스코드 OAuth가 아직 설정되지 않았습니다. <code>.env</code>에 <code>DISCORD_CLIENT_ID</code> · <code>DISCORD_CLIENT_SECRET</code> · <code>DISCORD_REDIRECT_URI</code>를 채워 주세요.</p>
+    {% else %}
+      <p class="small muted" style="margin-top: 10px;">Discord 승인 화면에는 Developer Portal에 등록한 앱 이름이 표시됩니다.</p>
+    {% endif %}
+
+    <div class="auth-desc" style="margin-top: 16px;">
+      <strong>계정이 없으신가요?</strong> 회원가입에서 아이디·표시 이름·비밀번호·희망 부대를 입력하면
+      <strong>이병 · 단원(member)</strong> 계정과 <strong>전입 신청</strong>이 자동 등록됩니다.
+      이후 중대장 이상의 전입 승인으로 명부에 정식 편입됩니다.
+    </div>
+    <a class="btn btn-gold btn-lg" href="/register?next={{ next_url | urlencode }}" style="width: 100%;">회원가입</a>
+
+    {% if demo_mode and demo_accounts %}
+    <div class="demo-box">
+      <h3>DEMO MODE — 초기 시드 계정(총관리자)으로 바로 체험</h3>
+      <div class="btn-row">
+        {% for acc in demo_accounts %}
+        <button class="demo-role" type="button" data-demo-tier="{{ acc.tier }}">
+          <span class="dr-icon" aria-hidden="true">{{ acc.icon }}</span>
+          <span>
+            <span class="dr-name">{{ acc.label }} <span class="tier-chip tier-{{ acc.tier }}">{{ acc.tier }}</span></span>
+            <span class="dr-blurb">{{ acc.blurb }}</span>
+          </span>
+          <span class="dr-arrow" aria-hidden="true">→</span>
+        </button>
+        {% endfor %}
+      </div>
+      <p class="small muted" style="margin: 8px 0 0;">다른 역할(인사과·중대장·대대장·단원)은 회원가입으로 계정을 만든 뒤 총관리자가 [역할·권한]에서 부여합니다.</p>
+    </div>
+    {% endif %}
+
+    <div class="auth-links">
+      <a href="/terms?tab=terms">이용약관</a>
+      <a href="/terms?tab=privacy">개인정보처리방침</a>
+      <a href="/org">조직도</a>
+      <a href="/lookup">공개 조회</a>
+    </div>
+    <p class="small muted" style="text-align: center; margin: 14px 0 0;">{{ site.disclaimer }}</p>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>window.AHR_NEXT = "{{ next_url }}";</script>
+<script src="/static/js/login.js"></script>
+{% endblock %}

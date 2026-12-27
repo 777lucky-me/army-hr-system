@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="현재 위치"><a href="/">홈</a><span class="sep">›</span><span aria-current="page">조직도</span></nav>
+    <h1>조직도</h1>
+    <p class="lead" id="orgLead">조직도를 불러오는 중…</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div class="grid-main-side">
+      <div>
+        <div class="org-toolbar">
+          <button class="btn btn-sm btn-outline" type="button" id="orgExpandAll">모두 펼치기</button>
+          <button class="btn btn-sm btn-outline" type="button" id="orgCollapseAll">모두 접기</button>
+          <span class="small muted">부대 이름은 상세 보기 · 화살표는 하위 부대 펼치기</span>
+        </div>
+        <div id="orgTreeRoot" aria-live="polite">
+          <div class="empty"><strong>조직도를 불러오는 중…</strong></div>
+        </div>
+      </div>
+
+      <div class="stack">
+        <div class="card">
+          <div class="card-head"><h3>지휘부 보직</h3><span class="chip chip-gold">사단 · 군사경찰단</span></div>
+          <div id="orgCommand" class="stack" style="gap: 8px;">
+            <div class="muted small">불러오는 중…</div>
+          </div>
+          <hr class="card-rule">
+          <p class="small muted mb-0">보직 이름을 누르면 해당 보직 보유자와 함께 공개 조회로 이동할 수 있습니다.</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>조직도 요약</h3></div>
+          <dl class="kv" id="orgSummary">
+            <dt>총 인원</dt><dd>—</dd>
+          </dl>
+          <hr class="card-rule">
+          <p class="small muted mb-0">인원은 해당 부대에 배속된 구성원 기준입니다. 부대가 없는 구성원은 ‘부대 미배속’으로 표시됩니다.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/org.js"></script>
+{% endblock %}

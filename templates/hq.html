@@ -1,0 +1,485 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="container hq-shell">
+  <aside class="hq-side">
+    <div class="hq-me">
+      <div>
+        <div class="me-name">{{ user.display_name }}</div>
+        <div class="me-sub">@{{ user.username }} · <span class="tier-chip tier-{{ user.tier }}">{{ user.tier_label }}</span>{% if user.in_guild %} · 서버 구성원{% else %} · 서버 외부{% endif %}{% if user.is_demo %} · DEMO{% endif %}</div>
+      </div>
+    </div>
+    <nav class="hq-nav" id="hqNav" aria-label="인사행정 메뉴">
+      <button type="button" data-tab="overview" class="is-active">📊 개요</button>
+      <button type="button" data-tab="myinfo">🪪 내 정보</button>
+      <button type="button" data-tab="settlement">🧮 행정결산</button>
+      <button type="button" data-tab="enlistments" data-perm="enlistment.apply">📥 전입 <span class="nav-badge" id="badgeEnlistments" hidden>0</span></button>
+      <button type="button" data-tab="promotions" data-perm="promotion.apply">🎖️ 진급 <span class="nav-badge" id="badgePromotions" hidden>0</span></button>
+      <button type="button" data-tab="leaves" data-perm="leave.apply">🗓️ 휴가·전출 <span class="nav-badge" id="badgeLeaves" hidden>0</span></button>
+      <button type="button" data-tab="members" data-perm="roster.view">👥 인원·보직</button>
+      <button type="button" data-tab="points" data-perm="points.view">⭐ 포인트</button>
+      <button type="button" data-tab="recommendations" data-perm="recommendation.view">⚖️ 상벌</button>
+      <button type="button" data-tab="bans" data-perm="ban.manage">🚫 제명</button>
+      <button type="button" data-tab="notices" data-perm="notice.write">📢 공지</button>
+      <button type="button" data-tab="roles" data-perm="role.manage">🛡️ 역할·권한</button>
+      <button type="button" data-tab="audit" data-perm="audit.view">📜 감사 로그</button>
+      <button type="button" data-tab="loginlogs" data-perm="loginlog.view">🔐 접속 기록</button>
+    </nav>
+  </aside>
+
+  <div class="hq-content">
+    <div class="hq-topbar">
+      <h1>인사행정 대시보드</h1>
+      <div class="row">
+        <span class="chip chip-gold" id="hqNextChip">다음 결산 확인 중…</span>
+        <button class="btn btn-sm btn-outline" id="hqRefresh" type="button">↻ 새로고침</button>
+      </div>
+    </div>
+    <div id="hqRoleNote" class="callout callout-info" style="margin-bottom: 14px;">
+      <strong id="hqRoleNoteTitle">권한</strong> — <span id="hqRoleNoteText">불러오는 중…</span>
+    </div>
+
+    <!-- ═══════════ 개요 ═══════════ -->
+    <section class="hq-panel" id="panel-overview">
+      <p class="panel-desc">대한민국 육군 인사행정체계 현황입니다. (제3보병사단 군사경찰단 기준)</p>
+      <div class="stat-grid cols-5" id="ovStats">
+        <div class="stat"><div class="stat-label">불러오는 중…</div><div class="stat-value">—</div></div>
+      </div>
+      <div class="grid-main-side" style="margin-top: 18px;">
+        <div class="card">
+          <div class="card-head"><h3>다음 행정결산</h3><span class="chip chip-gold" id="ovPeriodChip">—</span></div>
+          <div class="countdown-card">
+            <div class="cd-label">NEXT SETTLEMENT</div>
+            <div class="cd-title" id="ovCdTitle">—</div>
+            <div class="countdown" id="ovCdCells">
+              <div class="cd-cell"><div class="cd-num" data-unit="d">--</div><div class="cd-unit">일</div></div>
+              <div class="cd-cell"><div class="cd-num" data-unit="h">--</div><div class="cd-unit">시간</div></div>
+              <div class="cd-cell"><div class="cd-num" data-unit="m">--</div><div class="cd-unit">분</div></div>
+              <div class="cd-cell"><div class="cd-num" data-unit="s">--</div><div class="cd-unit">초</div></div>
+            </div>
+            <div class="cd-at" id="ovCdAt"></div>
+          </div>
+          <ul class="schedule-list" id="ovSchedule" style="margin-top: 12px;"></ul>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>최근 인사 활동</h3></div>
+          <div id="ovRecentAudit" class="stack" style="gap: 8px;"><span class="muted small">불러오는 중…</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 내 정보 ═══════════ -->
+    <section class="hq-panel" id="panel-myinfo" hidden>
+      <p class="panel-desc">로그인 계정과 연결된 본인 명부 정보 · 포인트 · 진급/휴가/전입 기록입니다.</p>
+      <div id="myInfoRoot"><div class="empty"><strong>불러오는 중…</strong></div></div>
+    </section>
+
+    <!-- ═══════════ 행정결산 ═══════════ -->
+    <section class="hq-panel" id="panel-settlement" hidden>
+      <p class="panel-desc">이번 주(월요일 00:00 ~ 일요일 24:00, KST) 행정결산 현황입니다. 1차는 목요일 22:00(진급), 2차는 일요일 22:00에 진행됩니다.</p>
+      <div id="settlementContent"><div class="empty"><strong>불러오는 중…</strong></div></div>
+    </section>
+
+    <!-- ═══════════ 전입 ═══════════ -->
+    <section class="hq-panel" id="panel-enlistments" hidden>
+      <p class="panel-desc">전입 신청입니다. 단원이 신청하고 <strong>중대장 이상</strong>이 승인하면 희망 부대·보직·계급으로 명부에 자동 편입되며 감사 로그가 기록됩니다.</p>
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-head"><h3>전입 신청</h3><span class="chip chip-gold">신청 → 중대장 이상 승인</span></div>
+        <form id="enlistForm" class="form-grid cols-3" autocomplete="off">
+          <div class="field">
+            <label for="enlistName">이름 (명부 표시명)</label>
+            <input type="text" id="enlistName" maxlength="60" required placeholder="예: 玄雪 (j.fxz)">
+          </div>
+          <div class="field">
+            <label for="enlistHandle">디스코드 핸들 (선택)</label>
+            <input type="text" id="enlistHandle" maxlength="60" placeholder="예: j.fxz">
+          </div>
+          <div class="field">
+            <label for="enlistRank">희망 계급</label>
+            <select id="enlistRank"></select>
+            <span class="hint">신규 입대 기본 계급은 이병입니다.</span>
+          </div>
+          <div class="field">
+            <label for="enlistUnit">희망 부대</label>
+            <select id="enlistUnit" required></select>
+          </div>
+          <div class="field">
+            <label for="enlistPosition">희망 보직</label>
+            <select id="enlistPosition" required></select>
+          </div>
+          <div class="field">
+            <label for="enlistNote">지원 사유 / 각오</label>
+            <input type="text" id="enlistNote" maxlength="200" placeholder="예: 3사단 군경으로 복무하겠습니다.">
+          </div>
+          <div class="full btn-row">
+            <button class="btn btn-primary" type="submit" id="enlistSubmit">전입 신청</button>
+          </div>
+        </form>
+      </div>
+      <div class="card-head"><h3>전입 신청 목록</h3><span class="small muted" id="enlistListInfo"></span></div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>신청자</th><th>희망 부대</th><th>희망 보직</th><th>희망 계급</th><th>사유</th><th>상태</th><th>신청</th><th>처리</th></tr></thead>
+          <tbody id="enlistTable"><tr><td colspan="9" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 진급 ═══════════ -->
+    <section class="hq-panel" id="panel-promotions" hidden>
+      <p class="panel-desc">진급 신청과 처리 현황입니다. 공식 19계급(이병~대장) 기준 기간(월~일, KST)당 최대 2단계. <strong>단원 신청 → 인사과 검토·추천 → 대대장 최종 승인</strong>.</p>
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-head"><h3>진급 신청</h3><span class="chip chip-gold">기간당 2단계</span></div>
+        <form id="promoForm" class="form-grid cols-3" autocomplete="off">
+          <div class="field">
+            <label for="promoMember">대상 인원</label>
+            <select id="promoMember" required></select>
+          </div>
+          <div class="field">
+            <label>현재 계급</label>
+            <div id="promoFromBadge" style="min-height: 44px; display: flex; align-items: center;"><span class="muted small">인원을 선택하세요</span></div>
+          </div>
+          <div class="field">
+            <label for="promoTo">진급 후 계급</label>
+            <select id="promoTo" required></select>
+          </div>
+          <div class="field full">
+            <label for="promoReason">사유</label>
+            <input type="text" id="promoReason" maxlength="200" placeholder="예: 기간 중 훈련·활동 실적 충족">
+          </div>
+          <div class="full row" style="justify-content: space-between;">
+            <span class="small" id="promoHint"></span>
+            <button class="btn btn-primary" type="submit" id="promoSubmit">진급 신청</button>
+          </div>
+        </form>
+      </div>
+      <div class="card-head"><h3>진급 신청 목록</h3><span class="small muted" id="promoListInfo"></span></div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>인원</th><th>계급</th><th class="num">단계</th><th>기간</th><th>사유</th><th>상태</th><th>신청</th><th>추천</th><th>처리</th></tr></thead>
+          <tbody id="promoTable"><tr><td colspan="10" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 휴가·전출 ═══════════ -->
+    <section class="hq-panel" id="panel-leaves" hidden>
+      <p class="panel-desc">휴가·전출 신청과 처리 현황입니다. <strong>휴가는 중대장 이상</strong>, <strong>전출은 대대장 이상</strong>이 승인/반려합니다.</p>
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-head"><h3>휴가 · 전출 신청</h3><span class="chip chip-gold" id="leaveScopeChip">본인 신청</span></div>
+        <form id="leaveForm" class="form-grid" autocomplete="off">
+          <div class="field">
+            <label for="leaveMember">대상 인원</label>
+            <select id="leaveMember" required></select>
+          </div>
+          <div class="field">
+            <label for="leaveType">구분</label>
+            <select id="leaveType">
+              <option value="휴가">휴가</option>
+              <option value="전출">전출</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="leaveStart">시작일</label>
+            <input type="date" id="leaveStart" required>
+          </div>
+          <div class="field">
+            <label for="leaveEnd">종료일 (휴가만)</label>
+            <input type="date" id="leaveEnd">
+            <span class="hint">전출은 종료일 없이 접수됩니다.</span>
+          </div>
+          <div class="field full">
+            <label for="leaveReason">사유</label>
+            <input type="text" id="leaveReason" maxlength="200" placeholder="예: 개인 사정으로 인한 휴가">
+          </div>
+          <div class="full btn-row">
+            <button class="btn btn-primary" type="submit" id="leaveSubmit">신청 접수</button>
+          </div>
+        </form>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>인원</th><th>구분</th><th>기간</th><th>사유</th><th>상태</th><th>신청</th><th>처리</th></tr></thead>
+          <tbody id="leaveTable"><tr><td colspan="8" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 인원·보직 ═══════════ -->
+    <section class="hq-panel" id="panel-members" hidden>
+      <p class="panel-desc">인원 명부입니다. 이름을 누르면 상세 정보와 함께 <strong>명부 수정(인사과 이상)</strong> · <strong>보직·부대 변경(중대장 이상)</strong> 양식이 열립니다. <span class="chip chip-warn">전입 대기</span> 인원은 회원가입 후 전입 승인을 기다리는 상태입니다.</p>
+      <div class="inline-form" style="margin-bottom: 12px;">
+        <div class="field">
+          <label for="memberSearch">검색</label>
+          <input type="search" id="memberSearch" placeholder="표시명 · 서버 태그 · 인증 닉네임">
+        </div>
+        <div class="field" style="flex: 0 1 170px;">
+          <label for="memberStatusFilter">상태</label>
+          <select id="memberStatusFilter">
+            <option value="">전체</option>
+            <option value="pending">전입 대기</option>
+            <option value="active">재적</option>
+            <option value="vacation">휴가</option>
+            <option value="transferred">전출</option>
+            <option value="banned">제명</option>
+          </select>
+        </div>
+        <div class="field" style="flex: 0 1 220px;">
+          <label for="memberUnitFilter">소속 부대</label>
+          <select id="memberUnitFilter"><option value="">전체</option></select>
+        </div>
+        <button class="btn btn-primary" type="button" id="memberSearchBtn">검색</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>표시명</th><th>계급</th><th>보직</th><th>소속 부대</th><th>상태</th><th class="num">포인트</th><th class="num">기간 진급</th><th>전입</th></tr></thead>
+          <tbody id="membersTable"><tr><td colspan="8" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 포인트 ═══════════ -->
+    <section class="hq-panel" id="panel-points" hidden>
+      <p class="panel-desc">포인트 지급·차감 내역입니다. <strong>인사과</strong>가 처리하며 지급은 1인 1일 최대 200P로 서버에서 자동 검증됩니다.</p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3>포인트 지급 / 차감</h3><span class="chip chip-gold">일일 200P 한도</span></div>
+          <form id="pointsForm" class="form-grid" autocomplete="off">
+            <div class="field full">
+              <label for="pointsMember">대상 인원</label>
+              <select id="pointsMember" required></select>
+            </div>
+            <div class="field">
+              <label for="pointsDelta">증감 포인트 (P)</label>
+              <input type="number" id="pointsDelta" step="1" min="-10000" max="200" placeholder="예: 50 (차감은 -50)" required>
+              <span class="hint">지급은 +값, 차감은 -값. 한 번에 최대 200P 지급.</span>
+            </div>
+            <div class="field">
+              <label for="pointsCategory">분류</label>
+              <select id="pointsCategory"></select>
+            </div>
+            <div class="field full">
+              <label for="pointsReason">사유</label>
+              <input type="text" id="pointsReason" maxlength="200" placeholder="예: 주말 훈련 참가" required>
+            </div>
+            <div class="field full">
+              <div class="row" style="justify-content: space-between;">
+                <span class="small muted">오늘 지급 현황</span>
+                <span class="small" id="pointsHintText">인원을 선택하세요</span>
+              </div>
+              <div class="meter" id="pointsMeter"><span style="width: 0%"></span></div>
+            </div>
+            <div class="full btn-row">
+              <button class="btn btn-primary" type="submit" id="pointsSubmit">지급 기록</button>
+            </div>
+          </form>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>오늘 지급 합계</h3></div>
+          <div class="stat" style="box-shadow: none;">
+            <div class="stat-label">전체 지급 포인트 (오늘)</div>
+            <div class="stat-value" id="pointsTodayTotal">—</div>
+            <div class="stat-sub">1인 한도 200P · 서버 기준 KST 자정 초기화</div>
+          </div>
+          <hr class="card-rule">
+          <div class="field">
+            <label for="pointsFilter">내역 필터</label>
+            <select id="pointsFilter"><option value="">전체 인원</option></select>
+          </div>
+        </div>
+      </div>
+      <div class="card-head" style="margin-top: 18px;"><h3>포인트 내역</h3><span class="small muted" id="pointsListInfo"></span></div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>인원</th><th class="num">증감</th><th>분류</th><th>사유</th><th>처리자</th><th>시각 (KST)</th></tr></thead>
+          <tbody id="pointsTable"><tr><td colspan="7" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 상벌 ═══════════ -->
+    <section class="hq-panel" id="panel-recommendations" hidden>
+      <p class="panel-desc">상벌 추천입니다. <strong>중대장 이상</strong>이 상(賞)·벌(罰)을 추천하고, <strong>대대장 이상</strong>이 심의해 승인/반려합니다.</p>
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-head"><h3>상벌 추천 작성</h3><span class="chip chip-gold">중대장 이상</span></div>
+        <form id="recForm" class="form-grid cols-3" autocomplete="off">
+          <div class="field">
+            <label for="recMember">대상 인원</label>
+            <select id="recMember" required></select>
+          </div>
+          <div class="field">
+            <label for="recKind">구분</label>
+            <select id="recKind">
+              <option value="상">상 (표창·포상 추천)</option>
+              <option value="벌">벌 (징계 추천)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="recReason">사유</label>
+            <input type="text" id="recReason" maxlength="200" placeholder="예: 작전 기여도 우수" required>
+          </div>
+          <div class="field full">
+            <label for="recDetail">상세 내용</label>
+            <textarea id="recDetail" maxlength="1000" placeholder="경위·근거 등 (선택)" style="min-height: 70px;"></textarea>
+          </div>
+          <div class="full btn-row">
+            <button class="btn btn-primary" type="submit" id="recSubmit">상벌 추천 등록</button>
+          </div>
+        </form>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>인원</th><th>구분</th><th>사유</th><th>상태</th><th>추천</th><th>처리</th></tr></thead>
+          <tbody id="recTable"><tr><td colspan="7" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 제명 ═══════════ -->
+    <section class="hq-panel" id="panel-bans" hidden>
+      <p class="panel-desc">제명(블랙리스트) 기록을 관리합니다. <strong>대대장 이상</strong>만 등록·해제할 수 있으며, 유효한 제명 기록은 공개 조회의 제명 현황에 공개됩니다.</p>
+      <div class="card" id="banFormCard" style="margin-bottom: 18px;">
+        <div class="card-head"><h3>제명 등록</h3><span class="chip chip-danger">대대장 이상</span></div>
+        <form id="banForm" class="form-grid" autocomplete="off">
+          <div class="field">
+            <label for="banMember">구성원에서 선택</label>
+            <select id="banMember"><option value="">직접 입력</option></select>
+          </div>
+          <div class="field">
+            <label for="banName">이름 (표시명)</label>
+            <input type="text" id="banName" maxlength="80" placeholder="인원 선택 시 자동 입력">
+          </div>
+          <div class="field">
+            <label for="banHandle">디스코드 핸들</label>
+            <input type="text" id="banHandle" maxlength="80" placeholder="선택 입력">
+          </div>
+          <div class="field">
+            <label for="banReason">제명 사유</label>
+            <input type="text" id="banReason" maxlength="200" placeholder="예: 부대 명령 불이행" required>
+          </div>
+          <div class="field full">
+            <label for="banDetail">상세 내용</label>
+            <textarea id="banDetail" maxlength="2000" placeholder="경위·근거 등 (선택)" style="min-height: 80px;"></textarea>
+          </div>
+          <div class="full btn-row">
+            <button class="btn btn-danger" type="submit" id="banSubmit">제명 등록</button>
+          </div>
+        </form>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>이름</th><th>디스코드 핸들</th><th>사유</th><th>상태</th><th>제명일 / 제명자</th><th>처리</th></tr></thead>
+          <tbody id="banTable"><tr><td colspan="7" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 공지 ═══════════ -->
+    <section class="hq-panel" id="panel-notices" hidden>
+      <p class="panel-desc">육군 소식에 게시되는 공지입니다. <strong>중대장</strong>이 작성한 공지는 초안으로 저장되며, 게시·삭제는 <strong>대대장 이상</strong>이 합니다.</p>
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-head"><h3>공지 작성</h3></div>
+        <form id="noticeForm" class="form-grid" autocomplete="off">
+          <div class="field full">
+            <label for="noticeTitle">제목</label>
+            <input type="text" id="noticeTitle" maxlength="120" required>
+          </div>
+          <div class="field">
+            <label for="noticeCategory">분류</label>
+            <select id="noticeCategory"></select>
+          </div>
+          <div class="field">
+            <label>게시 설정</label>
+            <div class="row" style="gap: 16px; min-height: 44px; align-items: center;">
+              <label class="check"><input type="checkbox" id="noticePinned"> <span>고정</span></label>
+              <label class="check"><input type="checkbox" id="noticePublished"> <span>즉시 게시 <small class="muted">(대대장 이상)</small></span></label>
+            </div>
+          </div>
+          <div class="field full">
+            <label for="noticeBody">본문</label>
+            <textarea id="noticeBody" required placeholder="공지 내용을 입력하세요."></textarea>
+          </div>
+          <div class="full btn-row">
+            <button class="btn btn-primary" type="submit" id="noticeSubmit">공지 저장</button>
+          </div>
+        </form>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>제목</th><th>분류</th><th>상태</th><th>고정</th><th>작성자</th><th>작성일</th><th>처리</th></tr></thead>
+          <tbody id="noticeTable"><tr><td colspan="8" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 역할·권한 (총관리자) ═══════════ -->
+    <section class="hq-panel" id="panel-roles" hidden>
+      <p class="panel-desc">역할/권한 매핑입니다. 디스코드 길드 역할 ID를 5단계 티어에 매핑하면, 해당 역할을 가진 구성원이 로그인할 때 해당 권한이 부여됩니다. (총관리자 전용)</p>
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-head"><h3>디스코드 역할 ID ↔ 티어 매핑</h3><span class="chip chip-gold">쉼표(,)로 구분</span></div>
+        <div id="roleMappingRoot" class="stack" style="gap: 14px;"><span class="muted small">불러오는 중…</span></div>
+        <hr class="card-rule">
+        <p class="small muted mb-0">`.env` 의 <code>DISCORD_ADMIN_ROLE_IDS</code> · <code>DISCORD_BATTALION_CMD_ROLE_IDS</code> · <code>DISCORD_COMPANY_CMD_ROLE_IDS</code> · <code>DISCORD_HR_ROLE_IDS</code> 값도 함께 적용됩니다(합집합). <code>DISCORD_OWNER_ID</code> 계정은 항상 총관리자입니다.</p>
+      </div>
+      <div class="card-head"><h3>권한 매트릭스</h3><span class="small muted">서버 강제 검증 기준</span></div>
+      <div class="table-wrap" style="margin-bottom: 20px;">
+        <table class="data">
+          <thead><tr><th>권한</th><th class="center">단원</th><th class="center">인사과</th><th class="center">중대장</th><th class="center">대대장</th><th class="center">총관리자</th></tr></thead>
+          <tbody id="permMatrix"><tr><td colspan="6" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="card-head"><h3>사용자 권한 관리</h3><span class="small muted" id="usersInfo"></span></div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>표시명</th><th>디스코드 ID</th><th>권한</th><th>연결 인원</th><th>서버</th><th>동의</th><th>마지막 로그인</th><th>권한 변경</th></tr></thead>
+          <tbody id="usersTable"><tr><td colspan="8" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 감사 로그 ═══════════ -->
+    <section class="hq-panel" id="panel-audit" hidden>
+      <p class="panel-desc">모든 주요 작업의 감사 기록입니다. (총관리자 전용)</p>
+      <div class="inline-form" style="margin-bottom: 12px;">
+        <div class="field" style="max-width: 340px;">
+          <label for="auditAction">행위 필터</label>
+          <input type="search" id="auditAction" placeholder="예: points, promotion, enlistment, login">
+        </div>
+        <button class="btn btn-primary" type="button" id="auditSearchBtn">조회</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>시각 (KST)</th><th>행위자</th><th>권한</th><th>작업</th><th>대상</th><th>상세</th><th>IP</th></tr></thead>
+          <tbody id="auditTable"><tr><td colspan="8" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 접속 기록 ═══════════ -->
+    <section class="hq-panel" id="panel-loginlogs" hidden>
+      <p class="panel-desc">로그인·로그아웃·약관 동의 기록입니다. (총관리자 전용)</p>
+      <div class="card-head"><h3>접속 기록</h3><span class="small muted" id="loginLogsInfo"></span></div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>시각 (KST)</th><th>사용자</th><th>구분</th><th>IP</th><th>기기</th><th>상세</th></tr></thead>
+          <tbody id="loginLogsTable"><tr><td colspan="7" class="muted">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- 회원 상세 모달 -->
+<div class="modal-backdrop" id="memberModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="memberModalTitle">
+    <div class="modal-head">
+      <h3 id="memberModalTitle">인원 상세</h3>
+      <button class="modal-close" type="button" id="memberModalClose" aria-label="닫기">✕</button>
+    </div>
+    <div id="memberModalBody"><div class="empty"><strong>불러오는 중…</strong></div></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>window.AHR_USER = { tier: "{{ user.tier }}", discord_id: "{{ user.discord_id | e }}", display_name: "{{ user.display_name | e }}" };</script>
+<script src="/static/js/hq.js"></script>
+{% endblock %}

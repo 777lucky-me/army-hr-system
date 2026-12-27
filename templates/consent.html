@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="auth-wrap">
+  <div class="auth-card" style="width: min(600px, 100%);">
+    <h1 style="text-align: left; font-size: 1.35rem;">이용약관 및 개인정보 수집·이용 동의</h1>
+    <p class="small muted" style="margin-bottom: 14px;">
+      로그인 계정: <strong>{{ user.display_name }}</strong> (@{{ user.username }}) · 권한: {{ user.tier_label }} · 동의서 버전 v{{ consent_version }}
+    </p>
+
+    <div class="consent-box" tabindex="0" aria-label="동의 내용 요약">대한민국 육군 인사행정체계(ROKA HR)는 아래와 같이 개인정보를 수집·이용합니다.
+
+1. 수집 항목
+ · 로컬 회원가입 계정: 아이디, 표시 이름, 비밀번호(PBKDF2-HMAC-SHA256 + 랜덤 솔트 해시로만 저장 — 원문 미보관)
+ · 디스코드 OAuth2 로그인 시: 디스코드 사용자 ID, 사용자명·표시명, 아바타, 서버 닉네임
+ · 서버 구성원 여부 및 보유 역할 정보(멤버십 확인 — 5단계 권한 판정)
+ · 접속 기록: 로그인·로그아웃 시각, IP 주소, 기기(브라우저) 정보
+
+2. 수집·이용 목적
+ · 서버 구성원 여부 확인 및 권한(단원·인사과·중대장·대대장·총관리자) 부여
+ · 회원가입 시 이병·단원(member) 계정 생성 및 전입 신청 자동 등록, 전입 승인
+ · 인사행정 업무 처리: 전입 승인, 포인트 지급·차감, 진급 신청·추천·최종 승인, 휴가·전출 승인, 상벌 추천, 제명(블랙리스트) 관리
+ · 부정 접속 방지 및 감사 기록 보관
+
+3. 보관 및 파기
+ · 서비스 이용 기간 동안 보관하며, 이용 목적 달성 또는 탈퇴·파기 요청 시 지체 없이 파기합니다.
+ · 다만 감사 기록은 운영 정책에 따라 일정 기간 보관될 수 있습니다.
+
+4. 제3자 제공
+ · 원칙적으로 제3자에게 제공하지 않습니다. 디스코드 OAuth2 인증을 위해 디스코드 API와 통신합니다.
+
+5. 동의 거부 권리
+ · 동의를 거부할 수 있으나, 이 경우 인사행정체계에 로그인할 수 없습니다.
+
+6. 공개 범위
+ · 공개 조회에는 표시명·서버 태그·인증 닉네임·계급·보직·소속(편제)·제명 여부만 공개됩니다.
+   디스코드 ID·접속 기록·포인트 내역·감사 로그는 공개되지 않습니다.
+
+전체 내용은 <자세히 보기: /terms>에서 확인할 수 있습니다.</div>
+
+    <label class="check" style="margin-bottom: 14px;">
+      <input type="checkbox" id="consentAgree">
+      <span>위 이용약관 및 개인정보 수집·이용 안내를 읽었으며 이에 <strong>동의합니다</strong>. (필수)</span>
+    </label>
+
+    <div class="btn-row">
+      <button class="btn btn-primary btn-lg" type="button" id="consentSubmit" disabled>동의하고 계속</button>
+      <button class="btn btn-outline" type="button" id="consentDecline">동의하지 않고 로그아웃</button>
+    </div>
+    <p class="small muted" style="margin-top: 12px;">동의 시각과 동의서 버전이 계정 기록에 저장됩니다.</p>
+    <div class="auth-links">
+      <a href="/terms?tab=terms" target="_blank" rel="noopener">이용약관 전체</a>
+      <a href="/terms?tab=privacy" target="_blank" rel="noopener">개인정보처리방침 전체</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>window.AHR_NEXT = "{{ next_url }}";</script>
+<script src="/static/js/consent.js"></script>
+{% endblock %}

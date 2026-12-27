@@ -1,0 +1,44 @@
+# Render Blueprint — Render → New → Blueprint 로 이 파일이 있는 저장소를 연결하세요.
+# · 무료(free) 인스턴스는 영구 디스크를 붙일 수 없어 SQLite 파일이 재배포/슬립 후 초기화됩니다.
+#   (영구 보존이 필요하면 plan을 paid로 올리고 아래 disk 주석을 해제하세요)
+# · 배포 후 Environment(비밀값)와 Redirect URL(Discord Developer Portal)을 꼭 확인하세요.
+# · Discord OAuth 를 아직 설정하지 않았다면 DEMO_MODE=true 로 두어 초기 시드 총관리자(玄雪)가
+#   [DEMO 총관리자] 버튼으로 로그인해 권한 부여·전입 승인을 할 수 있습니다.
+services:
+  - type: web
+    name: army-hr-web
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: DB_PATH
+        value: data/army_hr.db
+      - key: DEMO_MODE
+        value: "true"
+      - key: DISCORD_GUILD_ID
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: DISCORD_REDIRECT_URI
+        sync: false
+      - key: DISCORD_OWNER_ID
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: DISCORD_ADMIN_ROLE_IDS
+        sync: false
+      - key: DISCORD_BATTALION_CMD_ROLE_IDS
+        sync: false
+      - key: DISCORD_COMPANY_CMD_ROLE_IDS
+        sync: false
+      - key: DISCORD_HR_ROLE_IDS
+        sync: false
+    # 유료 플랜 전용 영구 디스크
+    # disk:
+    #   name: army-hr-data
+    #   mountPath: /var/data
+    #   sizeGB: 1

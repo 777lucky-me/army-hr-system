@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="auth-wrap">
+  <div class="auth-card" style="width: min(560px, 100%);">
+    <svg class="auth-emblem" viewBox="0 0 64 64" aria-hidden="true">
+      <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
+    </svg>
+    <h1>입대 · 회원가입</h1>
+    <p class="auth-sub">대한민국 육군 · 제3보병사단 군사경찰단</p>
+
+    <div class="auth-desc">
+      가입하면 <strong>이병 · 단원(member)</strong> 계정이 만들어지고, 희망 부대·보직으로 <strong>전입 신청</strong>이 자동 등록됩니다.
+      중대장 이상이 전입을 승인하면 명부에 정식 편입됩니다.
+    </div>
+
+    <form id="registerForm" class="form-grid" autocomplete="off">
+      <div class="field">
+        <label for="regLoginId">아이디 (로그인용)</label>
+        <input type="text" id="regLoginId" maxlength="20" placeholder="영문·숫자·밑줄(_) 3~20자" required autocomplete="username">
+        <span class="hint">로그인할 때 사용합니다. 나중에 바꿀 수 없습니다.</span>
+      </div>
+      <div class="field">
+        <label for="regDisplayName">표시 이름 (명부 이름)</label>
+        <input type="text" id="regDisplayName" maxlength="60" placeholder="예: ggcro101 / 홍길동" required>
+      </div>
+      <div class="field">
+        <label for="regPassword">비밀번호</label>
+        <input type="password" id="regPassword" maxlength="128" placeholder="6자 이상" required autocomplete="new-password">
+      </div>
+      <div class="field">
+        <label for="regPassword2">비밀번호 확인</label>
+        <input type="password" id="regPassword2" maxlength="128" placeholder="한 번 더 입력" required autocomplete="new-password">
+      </div>
+      <div class="field">
+        <label for="regUnit">희망 부대</label>
+        <select id="regUnit" required></select>
+      </div>
+      <div class="field">
+        <label for="regPosition">희망 보직</label>
+        <select id="regPosition"></select>
+        <span class="hint">기본값은 일반병이며, 승인 시 변경될 수 있습니다.</span>
+      </div>
+      <div class="field full">
+        <label for="regNote">지원 사유 / 각오 (선택)</label>
+        <input type="text" id="regNote" maxlength="200" placeholder="예: 3사단 군경으로 복무하겠습니다.">
+      </div>
+      <div class="full btn-row">
+        <button class="btn btn-gold btn-lg" type="submit" id="registerSubmit" style="width: 100%;">가입하고 전입 신청하기</button>
+      </div>
+    </form>
+
+    <p class="small muted" style="margin-top: 12px;">
+      가입 즉시 로그인되며, 첫 로그인 시 <a href="/terms?tab=terms">이용약관</a> 및 <a href="/terms?tab=privacy">개인정보 처리방침</a> 동의 화면으로 이동합니다.
+      비밀번호는 PBKDF2 해시로만 저장됩니다.
+    </p>
+    <div class="auth-links">
+      <a href="/login">← 로그인</a>
+      <a href="/org">조직도</a>
+      <a href="/lookup">공개 조회</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/register.js"></script>
+{% endblock %}
