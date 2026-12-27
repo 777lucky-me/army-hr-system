@@ -365,7 +365,7 @@ def main() -> int:
               r.status_code == 200 and d2["enlistment_id"] and soldier2_member_id != soldier1_member_id)
         s2_session = soldier2
         e2 = s2_session.get(base + "/api/hq/enlistments", timeout=10).json()
-        check("register: 보직 미지정 시 희망 보직 = 일반병", e2["items"][0]["desired_position_name"] == "일반병" and e2["items"][0]["desired_unit_name"] == "1중대 2소대", json.dumps(e2["items"][:1], ensure_ascii=False)[:200])
+        check("register: 보직 미지정 시 배치 보직 = 일반병", e2["items"][0]["desired_position_name"] == "일반병" and e2["items"][0]["desired_unit_name"] == "1중대 2소대", json.dumps(e2["items"][:1], ensure_ascii=False)[:200])
         s2_session.post(base + "/api/consent", json={"agree": True}, timeout=10)
 
         # 중복 아이디

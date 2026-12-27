@@ -530,7 +530,7 @@
       note: $("enlistNote").value.trim() || null
     };
     if (!payload.desired_unit_id) return A.toast("희망 부대를 선택하세요.", "error");
-    if (!payload.desired_position_id) return A.toast("희망 보직을 선택하세요.", "error");
+    if (!payload.desired_position_id) return A.toast("배치 보직을 선택하세요.", "error");
     var btn = $("enlistSubmit");
     btn.disabled = true;
     A.api("/api/hq/enlistments", { method: "POST", body: payload }).then(function () {

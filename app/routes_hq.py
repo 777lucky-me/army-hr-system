@@ -808,7 +808,7 @@ def create_enlistment(body: EnlistmentBody, request: Request, user: dict = Depen
         raise ApiError(400, "NAME_TOO_LONG", "이름은 60자 이내로 입력하십시오.")
     rank = (body.desired_rank or "").strip() or "이병"
     if rank not in rules.RANK_SET:
-        raise ApiError(400, "INVALID_RANK", "희망 계급은 대한민국 육군 공식 19계급(이병~대장) 중 하나여야 합니다.")
+        raise ApiError(400, "INVALID_RANK", "배치 계급은 대한민국 육군 공식 19계급(이병~대장) 중 하나여야 합니다.")
     now = rules.now_utc()
     with db() as conn:
         unit = conn.execute("SELECT * FROM units WHERE id = ?", (body.desired_unit_id,)).fetchone()
@@ -818,7 +818,7 @@ def create_enlistment(body: EnlistmentBody, request: Request, user: dict = Depen
             raise ApiError(400, "INVALID_UNIT", "최상위 루트 부대에는 전입할 수 없습니다.")
         pos = conn.execute("SELECT * FROM positions WHERE id = ?", (body.desired_position_id,)).fetchone()
         if pos is None:
-            raise ApiError(400, "UNKNOWN_POSITION", "존재하지 않는 희망 보직입니다.")
+            raise ApiError(400, "UNKNOWN_POSITION", "존재하지 않는 배치 보직입니다.")
         pending = conn.execute(
             "SELECT id FROM enlistments WHERE applicant_discord_id=? AND status='pending'", (user["discord_id"],)
         ).fetchone()

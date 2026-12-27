@@ -75,7 +75,7 @@ def register(request: Request, body: RegisterBody):
         if body.desired_position_id is not None:
             pos = conn.execute("SELECT * FROM positions WHERE id = ?", (body.desired_position_id,)).fetchone()
             if pos is None:
-                raise ApiError(400, "UNKNOWN_POSITION", "존재하지 않는 희망 보직입니다.")
+                raise ApiError(400, "UNKNOWN_POSITION", "존재하지 않는 배치 보직입니다.")
         else:
             pos = conn.execute("SELECT * FROM positions WHERE name = ?", (seed_data.DEFAULT_ENLIST_POSITION,)).fetchone()
             if pos is None:
