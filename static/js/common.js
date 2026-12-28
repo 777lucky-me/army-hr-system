@@ -304,6 +304,16 @@
 
   function statusChip(status, kind) {
     if (status === "pending" && kind === "member") return '<span class="chip chip-warn">전입 대기</span>';
+    if (kind === "leave") {
+      var lmap = {
+        pending: ["검토 대기", "chip-warn"],
+        approved: ["승인", "chip-ok"],
+        rejected: ["반려", "chip-danger"],
+        released: ["복귀(해제)", "chip-ok"]
+      };
+      var lv = lmap[status] || [status, ""];
+      return '<span class="chip ' + lv[1] + '">' + esc(lv[0]) + "</span>";
+    }
     var map = {
       pending: ["검토 대기", "chip-warn"],
       recommended: ["인사과 추천", "chip-info"],

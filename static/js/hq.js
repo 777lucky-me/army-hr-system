@@ -503,6 +503,7 @@
         ? '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + p.today_granted + "<small>/ " + p.daily_limit + 'P</small></div><div class="meter"><span style="width:' + Math.min(100, Math.round(p.today_granted / p.daily_limit * 100)) + '%"></span></div></div>'
         : '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value"><span data-count="' + p.today_granted + '">0</span><small>P</small></div><div class="stat-sub">일일 한도 없음</div></div>';
       var myRole = memberRoleLabels(s);
+      var myActiveLeave = (s.leaves || []).filter(function (x) { return x.type === "휴가" && x.status === "approved"; })[0] || null;
       html += '<div class="card" style="margin-bottom: 16px;">' +
         '<div class="card-head"><h3>' + esc(s.display_name) + (s.server_tag ? ' <span class="chip chip-navy">' + esc(s.server_tag) + "</span>" : "") + " " + A.statusChip(s.status, "member") + "</h3>" +
         rankLabel(s.rank) + "</div>" +
@@ -519,6 +520,9 @@
         '<div class="btn-row" style="margin-top: 14px;">' +
         '<button class="btn btn-sm btn-outline" type="button" data-go="leaves">휴가·전출 신청</button>' +
         '<button class="btn btn-sm btn-outline" type="button" data-go="promotions">진급 신청</button>' +
+        (s.status === "vacation" && myActiveLeave
+          ? '<button class="btn btn-sm btn-ok" type="button" data-release-self="' + myActiveLeave.id + '" data-period="' + esc(myActiveLeave.start_date + (myActiveLeave.end_date ? " ~ " + myActiveLeave.end_date : "")) + '">복귀(휴가 해제)</button>'
+          : "") +
         "</div></div>";
       root.innerHTML = html;
       runCountUps(root);
@@ -535,7 +539,7 @@
       }, "진급 기록이 없습니다.");
       html += listBlock("휴가 · 전출 기록", s.leaves, function (x) {
         return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
-          esc(x.type) + " · " + esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "") + "</span>" + A.statusChip(x.status) + "</div>";
+          esc(x.type) + " · " + esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "") + "</span>" + A.statusChip(x.status, "leave") + "</div>";
       }, "휴가·전출 기록이 없습니다.");
       html += listBlock("전입 신청 기록", s.enlistments, function (x) {
         var er = enlistmentRoleLabels(x);
@@ -551,6 +555,19 @@
       root.innerHTML = html;
       Array.prototype.forEach.call(root.querySelectorAll("[data-go]"), function (btn) {
         btn.addEventListener("click", function () { switchTab(btn.getAttribute("data-go")); });
+      });
+      Array.prototype.forEach.call(root.querySelectorAll("[data-release-self]"), function (btn) {
+        btn.addEventListener("click", function () {
+          var period = btn.getAttribute("data-period") || "";
+          if (!window.confirm("휴가" + (period ? " (" + period + ")" : "") + "를 해제하고 지금 복귀 처리하시겠습니까?")) return;
+          btn.disabled = true;
+          A.api("/api/hq/leaves/" + btn.getAttribute("data-release-self") + "/release", { method: "POST", body: { note: "본인 조기 복귀" } }).then(function () {
+            if (Fx) Fx.stamp("복귀", "휴가 해제");
+            A.toast("복귀 처리되었습니다. (휴가 해제)", "ok");
+            loadMyInfo(); loadSummary();
+            if (has("roster.view")) loadMembersCache(true).catch(function () {});
+          }).catch(function (err) { btn.disabled = false; handleErr(err); });
+        });
       });
     }).catch(function (err) {
       root.innerHTML = '<div class="error-box">' + esc(err.message) + "</div>";
@@ -920,6 +937,7 @@
         return;
       }
       tbody.innerHTML = data.items.map(function (x) {
+        var period = esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "");
         var actions = "";
         if (x.status === "pending") {
           var can = x.type === "휴가" ? data.can_approve_leave : data.can_approve_transfer;
@@ -932,11 +950,15 @@
           }
         } else {
           actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
+          var isOwnLeave = data.self_member_id && Number(x.member_id) === Number(data.self_member_id);
+          if (x.status === "approved" && x.type === "휴가" && (data.can_approve_leave || isOwnLeave)) {
+            var isSelfOnly = isOwnLeave && !data.can_approve_leave;
+            actions += '<div class="row-actions"><button class="btn btn-sm btn-ok" data-release="' + x.id + '" data-name="' + esc(x.member_name) + '" data-period="' + period + '" data-self="' + (isSelfOnly ? "1" : "0") + '">' + (isSelfOnly ? "복귀(휴가 해제)" : "휴가 해제") + "</button></div>";
+          }
         }
-        var period = esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "");
         var typeChip = x.type === "휴가" ? '<span class="chip chip-info">휴가</span>' : '<span class="chip chip-muted">전출</span>';
         return "<tr><td>" + x.id + "</td><td><strong>" + esc(x.member_name) + "</strong></td><td>" + typeChip + '</td><td class="nowrap">' + period + "</td>" +
-          "<td>" + esc(x.reason || "—") + "</td><td>" + A.statusChip(x.status) + '</td><td class="small">' + esc(x.requested_by) + "<br>" + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
+          "<td>" + esc(x.reason || "—") + "</td><td>" + A.statusChip(x.status, "leave") + '</td><td class="small">' + esc(x.requested_by) + "<br>" + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
       }).join("");
       bindLeaveActions(tbody);
     }).catch(function (err) {
@@ -966,6 +988,22 @@
           if (Fx) Fx.stamp("반려", (btn.getAttribute("data-type") || "휴가") + " · " + btn.getAttribute("data-name"), "reject");
           A.toast("신청을 반려했습니다.", "ok");
           loadLeaves(); loadSummary();
+        }).catch(function (err) { btn.disabled = false; handleErr(err); });
+      });
+    });
+    Array.prototype.forEach.call(tbody.querySelectorAll("[data-release]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-release");
+        var nm = btn.getAttribute("data-name") || "";
+        var period = btn.getAttribute("data-period") || "";
+        if (!window.confirm(nm + " 님의 휴가" + (period ? " (" + period + ")" : "") + "를 해제하고 복귀 처리하시겠습니까?")) return;
+        btn.disabled = true;
+        A.api("/api/hq/leaves/" + id + "/release", { method: "POST", body: { note: btn.getAttribute("data-self") === "1" ? "본인 조기 복귀" : null } }).then(function () {
+          if (Fx) Fx.stamp("복귀", "휴가 해제 · " + nm);
+          A.toast("휴가를 해제했습니다. (복귀 처리)", "ok");
+          loadLeaves(); loadSummary();
+          if (has("roster.view")) loadMembersCache(true).catch(function () {});
+          else ensureSelf(true).catch(function () {});
         }).catch(function (err) { btn.disabled = false; handleErr(err); });
       });
     });
@@ -1207,7 +1245,7 @@
     html += '<div class="small muted" style="margin: 12px 0 4px;">휴가 · 전출</div>';
     html += m.leaves && m.leaves.length
       ? m.leaves.map(function (x) {
-          return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' + esc(x.type) + " · " + esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "") + " · " + esc(x.requested_by) + "</span>" + A.statusChip(x.status) + "</div>";
+          return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' + esc(x.type) + " · " + esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "") + " · " + esc(x.requested_by) + "</span>" + A.statusChip(x.status, "leave") + "</div>";
         }).join("")
       : '<div class="small muted">휴가·전출 기록이 없습니다.</div>';
     if (m.recommendations && m.recommendations.length) {

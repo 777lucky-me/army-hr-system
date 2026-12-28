@@ -24,6 +24,7 @@ router = APIRouter(prefix="/api/hq", tags=["hq"])
 
 POINT_CATEGORIES = ["활동", "출석", "훈련", "표창", "근무", "기타"]
 LEAVE_TYPES = ["휴가", "전출"]
+LEAVE_STATUS_LABELS = {"pending": "검토 대기", "approved": "승인", "rejected": "반려", "released": "복귀(해제)"}
 NOTICE_CATEGORIES = ["육군 본부", "사단 공지", "군사경찰단", "중대 공지"]
 RECOMMENDATION_KINDS = ["상", "벌"]
 
@@ -1249,12 +1250,18 @@ def _leave_dict(r) -> dict:
     d = dict(r)
     d["created_at_kst"] = rules.format_kst(r["created_at"])
     d["reviewed_at_kst"] = rules.format_kst(r["reviewed_at"])
+    d["status_label"] = LEAVE_STATUS_LABELS.get(d.get("status"), d.get("status"))
+    if d.get("status") == "released":
+        d["released_by"] = r["reviewed_by"]
+        d["released_at_kst"] = rules.format_kst(r["reviewed_at"])
     return d
 
 
 @router.get("/leaves")
 def list_leaves(status: str | None = Query(default=None), user: dict = Depends(auth.require_user)):
     with db() as conn:
+        own = auth.self_member_row(conn, user)
+        self_member_id = own["id"] if own is not None else None
         sql = "SELECT l.*, m.display_name, m.server_tag FROM leaves l JOIN members m ON m.id=l.member_id"
         where: list[str] = []
         params: list[Any] = []
@@ -1262,9 +1269,9 @@ def list_leaves(status: str | None = Query(default=None), user: dict = Depends(a
             where.append("l.status = ?")
             params.append(status)
         if not _can(user, "leave.view"):
-            own = auth.self_member_row(conn, user)
             if own is None:
                 return {"ok": True, "total": 0, "items": [], "leave_types": LEAVE_TYPES,
+                        "status_labels": LEAVE_STATUS_LABELS, "self_member_id": None,
                         "can_approve_leave": _can(user, "leave.approve"), "can_approve_transfer": _can(user, "transfer.approve")}
             where.append("l.member_id = ?")
             params.append(own["id"])
@@ -1283,6 +1290,7 @@ def list_leaves(status: str | None = Query(default=None), user: dict = Depends(a
             d["member_tag"] = r["server_tag"]
             items.append(d)
     return {"ok": True, "total": len(items), "items": items, "leave_types": LEAVE_TYPES,
+            "status_labels": LEAVE_STATUS_LABELS, "self_member_id": self_member_id,
             "can_approve_leave": _can(user, "leave.approve"), "can_approve_transfer": _can(user, "transfer.approve")}
 
 
@@ -1417,6 +1425,73 @@ def reject_leave(leave_id: int, body: ReviewBody, request: Request, user: dict =
         nconn, settings, _leave_member_id,
         header=_leave_header, title="반려", color=discord_dm.COLOR_REJECT,
         detail=_leave_detail, actor=user, action="반려", link_label=_leave_link,
+    ))
+    return {"ok": True, "leave": _leave_dict(updated)}
+
+
+@router.post("/leaves/{leave_id}/release")
+def release_leave(leave_id: int, body: ReviewBody, request: Request, user: dict = Depends(auth.require_user)):
+    """승인된 휴가 해제(복귀 처리).
+
+    · `leave.approve` 권한자(중대장 이상 · 단장 · 총괄 · 군수 · 최고지휘부) → 휴가 해제
+    · 본인 휴가 건 → 본인 조기 복귀 허용 (권한 없어도 본인 것만)
+    · 감사 로그에는 mode(self_early_return / approver) 로 구분 기록
+    · members.status 가 'vacation' 이면 정상 복무 상태 'active'(재적)로 복구
+    · 전출(type='전출')은 해제 대상이 아니다.
+    """
+    now = rules.iso(rules.now_utc())
+    with db() as conn:
+        r = conn.execute("SELECT * FROM leaves WHERE id=?", (leave_id,)).fetchone()
+        if r is None:
+            raise ApiError(404, "LEAVE_NOT_FOUND", "해당 휴가·전출 신청을 찾을 수 없습니다.")
+        if r["type"] != "휴가":
+            raise ApiError(400, "NOT_LEAVE", "전출 신청은 휴가 해제(복귀) 대상이 아닙니다.")
+        is_approver = _can(user, "leave.approve")
+        own = auth.self_member_row(conn, user)
+        is_self = own is not None and own["id"] == r["member_id"]
+        if not is_approver and not is_self:
+            raise ApiError(
+                403, "PERMISSION_DENIED",
+                "본인 휴가 또는 휴가 승인 권한자만 휴가를 해제할 수 있습니다.",
+                extra={"required_permission": "leave.approve", "current_tier": user.get("effective_tier") or user["tier"]},
+            )
+        if r["status"] != "approved":
+            raise ApiError(409, "INVALID_STATE", f"승인된 휴가만 해제할 수 있습니다. (상태: {LEAVE_STATUS_LABELS.get(r['status'], r['status'])})")
+        m = _member_or_404(conn, r["member_id"])
+        if is_self and not is_approver and m["status"] != "vacation":
+            raise ApiError(409, "INVALID_STATE", "현재 휴가 중인 상태가 아닙니다.")
+        note = (body.note or "").strip() or None
+        conn.execute(
+            "UPDATE leaves SET status='released', reviewed_by=?, reviewed_at=?, review_note=? WHERE id=?",
+            (user["display_name"], now, note, leave_id),
+        )
+        # 복무 상태 복구 — 현재 'vacation' 이고 다른 승인된 휴가가 남아 있지 않을 때만 'active'(재적)로
+        other = conn.execute(
+            "SELECT id FROM leaves WHERE member_id=? AND type='휴가' AND status='approved' AND id != ?",
+            (r["member_id"], leave_id),
+        ).fetchone()
+        restored = False
+        if m["status"] == "vacation" and not other:
+            conn.execute("UPDATE members SET status='active' WHERE id=?", (r["member_id"],))
+            restored = True
+        mode = "approver" if is_approver else "self_early_return"
+        repo.audit(conn, user, "leave.release", "leave", leave_id,
+                   {"member": m["display_name"], "type": r["type"], "start": r["start_date"], "end": r["end_date"],
+                    "mode": mode, "by_self": mode == "self_early_return",
+                    "member_status": "active" if restored else m["status"], "note": note}, _ip(request))
+        updated = conn.execute(
+            "SELECT l.*, m.display_name AS member_name FROM leaves l JOIN members m ON m.id=l.member_id WHERE l.id=?",
+            (leave_id,),
+        ).fetchone()
+    # ── 봇 DM: 휴가 해제(복귀 처리) (초록) ──
+    _release_detail = f"{r['start_date']} ~ {r['end_date']}" + (f" · {note}" if note else "")
+    _release_title = "휴가 해제" if mode == "approver" else "조기 복귀"
+    _release_action = "해제" if mode == "approver" else "조기 복귀"
+    _leave_member_id = r["member_id"]
+    _notify(lambda nconn: discord_dm.send_member_dm(
+        nconn, settings, _leave_member_id,
+        header=discord_dm.HEADER_LEAVE, title=_release_title, color=discord_dm.COLOR_APPROVE,
+        detail=_release_detail, actor=user, action=_release_action, link_label="내 휴가",
     ))
     return {"ok": True, "leave": _leave_dict(updated)}
 

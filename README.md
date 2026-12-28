@@ -192,6 +192,7 @@ Render 무료 인스턴스는 15분 idle 후 슬립(spin-down)되며 로컬 디�
   - `admin` → 전체.
 - **진급 흐름**: `단원 신청` → `인사과(hr) 검토·추천` → `대대장(battalion_cmd) 최종 승인/반려` (대대장은 추천 없이도 바로 승인 가능)
 - **휴가/전출**: 단원 신청 → **휴가는 중대장 이상**, **전출은 대대장 이상** 승인/반려
+- **휴가 해제(복귀 처리)**: 승인된 휴가는 `leave.approve` 권한자 또는 **본인**이 해제 가능(`POST /api/hq/leaves/{id}/release`). `leaves.status` → `released`(라벨 `복귀(해제)`), 휴가 중(`vacation`)이던 `members.status` → `active`(재적) 복구, 감사 로그 `leave.release` 에 `mode`(`approver` / `self_early_return`) 구분 기록, 본인에게 DM 발송. 전출(`전출`)은 해제 대상이 아님(`400 NOT_LEAVE`)
 
 ---
 
@@ -229,8 +230,9 @@ Render 무료 인스턴스는 15분 idle 후 슬립(spin-down)되며 로컬 디�
 | POST | `/api/hq/promotions/{id}/approve` · `/reject` | `promotion.approve` | 대대장 최종 승인/반려 |
 | GET / POST | `/api/hq/enlistments` | 로그인 / `enlistment.apply` | 전입 신청 목록 / 신청 |
 | POST | `/api/hq/enlistments/{id}/approve` · `/reject` | `enlistment.review` | 전입 승인/반려 — 소속 본부별 승인 권한 검사(403 `APPROVER_SCOPE_MISMATCH`) (**승인 시 명부 자동 편입 + 감사 로그**) |
-| GET / POST | `/api/hq/leaves` | 로그인 / `leave.apply` | 휴가·전출 목록 / 신청 |
+| GET / POST | `/api/hq/leaves` | 로그인 / `leave.apply` | 휴가·전출 목록(`status` 필터 · `released` 지원) / 신청 |
 | POST | `/api/hq/leaves/{id}/approve` · `/reject` | `leave.approve` (+ 전출은 `transfer.approve`) | 휴가/전출 승인·반려 |
+| POST | `/api/hq/leaves/{id}/release` | `leave.approve` 또는 본인 | 승인된 휴가 해제(복귀 처리) — 본인은 조기 복귀만 |
 | GET / POST | `/api/hq/recommendations` | `recommendation.view` / `.create` | 상벌 추천 |
 | POST | `/api/hq/recommendations/{id}/approve` · `/reject` | `recommendation.review` | 상벌 심의 |
 | GET / POST | `/api/hq/bans` · `/{id}/release` | `ban.manage` | 제명 등록/해제 |
@@ -328,7 +330,7 @@ army-hr-v2/
 |---|---|---|---|
 | 포인트 지급 / 차감 | 💰 포인트 지급 / 📉 포인트 차감 | `+6P` / `-10P` | 초록 `#22735C` / 빨강 `#B1412A` |
 | 전입 승인 / 반려 | 📋 전입 심사 | `승인` / `반려` | 초록 / 빨강 |
-| 휴가·전출 승인 / 반려 | 🪖 휴가 / 🪖 전출 | `승인` / `반려` | 초록 / 빨강 |
+| 휴가·전출 승인 / 반려 / 해제(복귀) | 🪖 휴가 / 🪖 전출 | `승인` / `반려` / `휴가 해제`(본인 조기 복귀는 `조기 복귀`) | 초록 / 빨강 / 초록 |
 | 진급 추천 / 최종 승인 / 반려 | 🎖️ 진급 | `추천` / `{계급} 진급` / `반려` | 황토 `#85580A` / 초록 / 빨강 |
 | 보직·부대 변경 | 🔀 보직 변경 | `{보직명}` | 슬레이트 `#1F4D6A` |
 | 상벌 추천 / 승인 / 반려 | 🏅 상벌 | `표창 추천` / `표창 승인` / `징계 반려` | 황토 / 초록 / 빨강 |

@@ -958,6 +958,8 @@ def main() -> int:
         check("promotions: 19계급 밖 계급 → 400 INVALID_RANK", r.status_code == 400 and err_code(r)[0] == "INVALID_RANK")
         check("member: 전입 승인 → 403", member.post(base + f"/api/hq/enlistments/{soldier1_enl}/approve", json={}, timeout=10).status_code == 403)
         check("member: 휴가 승인 → 403", member.post(base + f"/api/hq/leaves/{leave1}/approve", json={}, timeout=10).status_code == 403)
+        r = member.post(base + f"/api/hq/leaves/{leave1}/release", json={}, timeout=10)
+        check("leaves: 승인 대기 휴가 해제 시도 → 409 INVALID_STATE", r.status_code == 409 and err_code(r)[0] == "INVALID_STATE", r.text[:200])
         check("member: 진급 추천 → 403", member.post(base + f"/api/hq/promotions/{promo1}/recommend", json={}, timeout=10).status_code == 403)
         check("member: 진급 최종 승인 → 403", member.post(base + f"/api/hq/promotions/{promo1}/approve", json={}, timeout=10).status_code == 403)
         r = member.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 10, "reason": "x"}, headers={"Origin": "http://evil.example"}, timeout=10)
@@ -971,6 +973,41 @@ def main() -> int:
         check("leaves: 중대장 휴가 승인 → 200 · 김군경 상태 vacation", r.status_code == 200 and r.json()["leave"]["status"] == "approved" and cc.get(base + f"/api/hq/members/{soldier1_member_id}", timeout=10).json()["member"]["status"] == "vacation")
         r = cc.post(base + f"/api/hq/leaves/{leave1}/approve", json={}, timeout=10)
         check("leaves: 이미 승인된 휴가 재승인 → 409 INVALID_STATE", r.status_code == 409 and err_code(r)[0] == "INVALID_STATE")
+
+        # ── 휴가 해제(복귀 처리) ──
+        r = member.post(base + f"/api/hq/leaves/{leave1}/release", json={"note": "본인 조기 복귀"}, timeout=10)
+        d = r.json() if r.status_code == 200 else {}
+        check("leaves: 본인 조기 복귀(휴가 해제) → 200 · released · 라벨 복귀(해제) · 김군경 상태 active",
+              r.status_code == 200 and d["leave"]["status"] == "released" and d["leave"]["status_label"] == "복귀(해제)"
+              and d["leave"].get("released_by") == "김군경"
+              and member.get(base + "/api/hq/me", timeout=10).json()["self"]["status"] == "active",
+              json.dumps(d, ensure_ascii=False)[:300])
+        r = member.post(base + f"/api/hq/leaves/{leave1}/release", json={}, timeout=10)
+        check("leaves: 이미 해제된 휴가 재해제 → 409 INVALID_STATE", r.status_code == 409 and err_code(r)[0] == "INVALID_STATE", r.text[:200])
+        lv_rel = cc.get(base + "/api/hq/leaves", params={"status": "released"}, timeout=10).json()
+        check("leaves: GET /leaves?status=released 필터 · status_labels[released]='복귀(해제)'",
+              lv_rel["total"] == 1 and lv_rel["items"][0]["id"] == leave1
+              and lv_rel["status_labels"]["released"] == "복귀(해제)", json.dumps(lv_rel, ensure_ascii=False)[:300])
+        r = hr_s.post(base + f"/api/hq/leaves/{leave1}/release", json={}, timeout=10)
+        check("leaves: 타인(인사과 · 권한 없음)의 남의 휴가 해제 시도 → 403 PERMISSION_DENIED",
+              r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:200])
+        # 복귀 후 재신청 → 중대장 승인 → 중대장(권한자) 해제 → 다시 신청·승인하여 기존 시나리오(휴가 상태) 유지
+        r = member.post(base + "/api/hq/leaves", json={"type": "휴가", "start_date": "2027-01-06", "end_date": "2027-01-07", "reason": "재신청"}, timeout=10)
+        leave1b = r.json().get("leave", {}).get("id")
+        check("leaves: 복귀 후 휴가 재신청 → 200 pending", r.status_code == 200 and r.json()["leave"]["status"] == "pending", r.text[:200])
+        r = cc.post(base + f"/api/hq/leaves/{leave1b}/approve", json={"note": "휴가 재승인"}, timeout=10)
+        check("leaves: 중대장 재승인 → 200 · 상태 vacation", r.status_code == 200 and r.json()["leave"]["status"] == "approved"
+              and cc.get(base + f"/api/hq/members/{soldier1_member_id}", timeout=10).json()["member"]["status"] == "vacation", r.text[:200])
+        r = cc.post(base + f"/api/hq/leaves/{leave1b}/release", json={"note": "중대장 복귀 처리"}, timeout=10)
+        check("leaves: 중대장(leave.approve 권한자) 휴가 해제 → 200 · released · 상태 active",
+              r.status_code == 200 and r.json()["leave"]["status"] == "released"
+              and cc.get(base + f"/api/hq/members/{soldier1_member_id}", timeout=10).json()["member"]["status"] == "active", r.text[:200])
+        r = member.post(base + "/api/hq/leaves", json={"type": "휴가", "start_date": "2027-01-08", "end_date": "2027-01-09", "reason": "기존 시나리오 유지"}, timeout=10)
+        leave1c = r.json().get("leave", {}).get("id")
+        r = cc.post(base + f"/api/hq/leaves/{leave1c}/approve", json={"note": "휴가 승인"}, timeout=10)
+        check("leaves: 시나리오 유지용 휴가 재승인 → 200 · 상태 vacation", r.status_code == 200 and r.json()["leave"]["status"] == "approved"
+              and cc.get(base + f"/api/hq/members/{soldier1_member_id}", timeout=10).json()["member"]["status"] == "vacation", r.text[:200])
+
         r = member.post(base + "/api/hq/leaves", json={"type": "휴가", "start_date": "2027-01-10", "end_date": "2027-01-11"}, timeout=10)
         check("leaves: 휴가 중 인원 추가 신청 → 409 MEMBER_NOT_ACTIVE", r.status_code == 409 and err_code(r)[0] == "MEMBER_NOT_ACTIVE")
 
@@ -1069,6 +1106,8 @@ def main() -> int:
         # 대대장 전출 승인 (정인사)
         r = bc.post(base + f"/api/hq/leaves/{leave2}/approve", json={"note": "전출 승인"}, timeout=10)
         check("leaves: 대대장 전출 승인 → 200 · 정인사 상태 transferred", r.status_code == 200 and r.json()["leave"]["status"] == "approved" and bc.get(base + f"/api/hq/members/{hr_member_id}", timeout=10).json()["member"]["status"] == "transferred")
+        r = bc.post(base + f"/api/hq/leaves/{leave2}/release", json={}, timeout=10)
+        check("leaves: 전출 승인 건은 휴가 해제 대상 아님 → 400 NOT_LEAVE", r.status_code == 400 and err_code(r)[0] == "NOT_LEAVE", r.text[:200])
         r = hr_s.post(base + "/api/hq/leaves", json={"type": "휴가", "start_date": "2027-01-12", "end_date": "2027-01-13"}, timeout=10)
         check("leaves: 전출 인원 추가 신청 → 409 MEMBER_NOT_ACTIVE", r.status_code == 409 and err_code(r)[0] == "MEMBER_NOT_ACTIVE")
 
@@ -1292,11 +1331,15 @@ def main() -> int:
         actions = {a["action"] for a in au["items"]}
         need = {"auth.register", "auth.login.demo", "auth.consent", "user.tier.update", "role_mapping.update",
                 "points.grant", "points.deduct", "promotion.request", "promotion.recommend", "promotion.approve", "promotion.reject",
-                "enlistment.request", "enlistment.approve", "enlistment.reject", "leave.request", "leave.approve",
+                "enlistment.request", "enlistment.approve", "enlistment.reject", "leave.request", "leave.approve", "leave.release",
                 "recommendation.create", "recommendation.approve", "recommendation.reject", "ban.create", "ban.release",
                 "member.update", "member.assignment.update", "notice.create", "notice.update", "notice.delete"}
         missing = need - actions
-        check("audit_logs: 주요 작업 26종 모두 기록", not missing, f"누락: {missing}")
+        check("audit_logs: 주요 작업 28종 모두 기록", not missing, f"누락: {missing}")
+        au_lr = ad.get(base + "/api/hq/audit_logs", params={"action": "leave.release"}, timeout=10).json()
+        lr_modes = sorted(json.loads(a["detail"] or "{}").get("mode") for a in au_lr["items"])
+        check("audit_logs: 휴가 해제 감사 — 본인 조기 복귀(self_early_return) · 권한자 해제(approver) 구분 기록",
+              len(au_lr["items"]) == 2 and lr_modes == ["approver", "self_early_return"], json.dumps(au_lr["items"], ensure_ascii=False)[:300])
         au_f = ad.get(base + "/api/hq/audit_logs", params={"action": "promotion"}, timeout=10).json()
         check("audit_logs: action 필터 'promotion'", au_f["total"] >= 8 and all("promotion" in a["action"] for a in au_f["items"]))
         au_e = ad.get(base + "/api/hq/audit_logs", params={"action": "enlistment"}, timeout=10).json()
