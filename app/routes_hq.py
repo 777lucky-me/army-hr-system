@@ -897,6 +897,7 @@ def _enlistment_can_approve(ctx: dict | None, rule_scope: str, path: dict | None
     approver = {
         "is_admin": False,
         "tier": ctx.get("tier"),
+        "effective_tier": ctx.get("effective_tier") or ctx.get("tier"),
         "position_name": ctx.get("position_name"),
         "in_target_top": top_id in chain,
         "in_target_battalion": battalion is not None and battalion["id"] in chain,
@@ -1111,7 +1112,7 @@ def approve_enlistment(enlistment_id: int, body: EnlistmentReviewBody, request: 
             raise ApiError(
                 403, "APPROVER_SCOPE_MISMATCH", desired_rule["reason"],
                 extra={"required_approver": desired_rule["label"], "approver_scope": desired_rule["scope"],
-                       "current_tier": user.get("tier")},
+                       "current_tier": user.get("effective_tier") or user.get("tier")},
             )
         # 승인 시 부대·보직을 다른 대상으로 바꿔 배정하는 경우에도 최종 배정 대상의 승인 권한이 필요하다.
         if body.unit_id is not None or body.position_id is not None:
@@ -1123,7 +1124,7 @@ def approve_enlistment(enlistment_id: int, body: EnlistmentReviewBody, request: 
                 raise ApiError(
                     403, "APPROVER_SCOPE_MISMATCH", final_rule["reason"],
                     extra={"required_approver": final_rule["label"], "approver_scope": final_rule["scope"],
-                           "current_tier": user.get("tier")},
+                           "current_tier": user.get("effective_tier") or user.get("tier")},
                 )
         unit_id = body.unit_id if body.unit_id is not None else e["desired_unit_id"]
         position_id = body.position_id if body.position_id is not None else e["desired_position_id"]
@@ -1218,7 +1219,7 @@ def reject_enlistment(enlistment_id: int, body: ReviewBody, request: Request,
             raise ApiError(
                 403, "APPROVER_SCOPE_MISMATCH", desired_rule["reason"],
                 extra={"required_approver": desired_rule["label"], "approver_scope": desired_rule["scope"],
-                       "current_tier": user.get("tier")},
+                       "current_tier": user.get("effective_tier") or user.get("tier")},
             )
         conn.execute(
             "UPDATE enlistments SET status='rejected', reviewed_by=?, reviewed_at=?, review_note=? WHERE id=?",
@@ -1336,7 +1337,7 @@ def _leave_review_guard(user: dict, r):
         raise ApiError(
             403, "PERMISSION_DENIED",
             "전출 승인/반려는 대대장 이상만 할 수 있습니다.",
-            extra={"required_permission": "transfer.approve", "current_tier": user["tier"]},
+            extra={"required_permission": "transfer.approve", "current_tier": user.get("effective_tier") or user["tier"]},
         )
 
 

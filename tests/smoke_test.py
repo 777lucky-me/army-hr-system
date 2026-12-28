@@ -2316,6 +2316,252 @@ def main() -> int:
             lf6.close()
 
         # ══════════════════════════════════════════════════════════
+        print("\n[10-C] 전 직책(29종) 실효 권한 매핑 — member + 대대장·중대장·인사과장 자동 승격 · 공지/전입 전수 점검")
+        from app import rules as _pt_rules, seed_data as _pt_seed
+        _pos_names = {p[1] for p in _pt_seed.POSITIONS}
+        check("전 직책 매핑: POSITION_MIN_TIER 가 29종 보직명을 빠짐없이 매핑",
+              len(_pos_names) == 29 and _pos_names <= set(_pt_rules.POSITION_MIN_TIER),
+              f"missing={sorted(_pos_names - set(_pt_rules.POSITION_MIN_TIER))}")
+        _bn_pos = ["사단장", "부사단장", "참모장", "주임원사", "군사경찰단장", "부단장", "특수임무대장", "대대장", "부대대장", "대대 주임원사"]
+        _co_pos = ["중대장", "부중대장", "행보관"]
+        _hr_pos = ["인사과장", "인사담당관"]
+        _mem_pos = ["교관", "수사관", "특수임무요원", "군사경찰", "일반병", "작전장교", "무직책"]
+        check("rules.effective_tier: member + 지휘부 10종 → battalion_cmd · 중대 3종 → company_cmd · 인사 2종 → hr · 병과·무직책 7종 → member",
+              all(_pt_rules.effective_tier("member", "battalion", n) == "battalion_cmd" for n in _bn_pos)
+              and all(_pt_rules.effective_tier("member", "company", n) == "company_cmd" for n in _co_pos)
+              and all(_pt_rules.effective_tier("member", "staff", n) == "hr" for n in _hr_pos)
+              and all(_pt_rules.effective_tier("member", "battalion", n) == "member" for n in _mem_pos)
+              and all(_pt_rules.effective_tier("member", "hq", n) == "admin" for n in ["참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자"])
+              and _pt_rules.effective_tier("member", "logistics", "군수") == "admin")
+        check("rules.effective_tier: max(DB tier, 보직 최소 티어) — DB tier 가 더 높으면 유지 · admin 항상 admin · 무직책 변경 시 member 복귀",
+              _pt_rules.effective_tier("battalion_cmd", "company", "중대장") == "battalion_cmd"
+              and _pt_rules.effective_tier("hr", "battalion", "대대장") == "battalion_cmd"
+              and _pt_rules.effective_tier("company_cmd", "staff", "인사담당관") == "company_cmd"
+              and _pt_rules.effective_tier("admin", "company", "일반병") == "admin"
+              and _pt_rules.effective_tier("member", "company", "무직책") == "member"
+              and _pt_rules.effective_tier("battalion_cmd", "any", "무직책") == "battalion_cmd")
+        check("rules.can_approve_enlistment: effective_tier 기준 — member + 대대장(battalion_cmd)이 해당 대대/하위 중대 승인 · 타 대대 불가",
+              _pt_rules.can_approve_enlistment("company", {"tier": "battalion_cmd", "effective_tier": "battalion_cmd", "position_name": "대대장", "in_target_top": True, "in_target_battalion": True, "in_target_company": True}) is True
+              and _pt_rules.can_approve_enlistment("battalion", {"tier": "battalion_cmd", "effective_tier": "battalion_cmd", "position_name": "대대장", "in_target_top": True, "in_target_battalion": True, "in_target_company": False}) is True
+              and _pt_rules.can_approve_enlistment("company", {"tier": "battalion_cmd", "effective_tier": "battalion_cmd", "position_name": "대대장", "in_target_top": True, "in_target_battalion": False, "in_target_company": False}) is False
+              and _pt_rules.can_approve_enlistment("company", {"tier": "company_cmd", "effective_tier": "company_cmd", "position_name": "중대장", "in_target_top": True, "in_target_battalion": True, "in_target_company": False}) is False
+              and _pt_rules.can_approve_enlistment("company", {"tier": "company_cmd", "effective_tier": "company_cmd", "position_name": "중대장", "in_target_top": True, "in_target_battalion": True, "in_target_company": True}) is True)
+
+        p7, base7, lf7, lp7 = start_aux_server(tmpdir, "aux_pos_tier", {
+            "ADMIN_PASSWORD": DM_ADMIN_PW,
+            "DISCORD_CLIENT_ID": "test-client-id",
+            "DISCORD_CLIENT_SECRET": "test-client-secret",
+            "DISCORD_API_BASE": oauth_api,
+        })
+        try:
+            check("보조 서버⑤(전 직책 실효 권한) 기동", wait_ready(base7, p7),
+                  lp7.read_text(encoding="utf-8")[-400:] if lp7.exists() else "")
+            pt_admin = login_local(base7, "ggcro101", DM_ADMIN_PW)
+
+            def pt_register(login_id, name, unit_id, position_id):
+                sess, rr = register(base7, login_id, name, "pass1234", unit_id, position_id)
+                jj = rr.json() if rr.status_code == 200 else {}
+                return sess, jj.get("member_id"), jj.get("enlistment_id"), rr.status_code
+
+            # users.tier 는 member 그대로 — DB 티어를 건드리지 않고 보직(직책)만 부여한다
+            s_bn, m_bn, e_bn, st_bn = pt_register("posbn", "관대대", 9, 7)        # 군사경찰단 제1대대 · 대대장
+            s_co, m_co, e_co, st_co = pt_register("posco", "관중대", 10, 9)       # 군사경찰단 제1대대 1중대 · 중대장
+            s_hr, m_hr, e_hr, st_hr = pt_register("poshr", "관인사", 7, 14)       # 군사경찰단 인사과 · 인사과장
+            check("전 직책 준비: 대대장·중대장·인사과장 계정 가입(users.tier=member) → 200",
+                  all(st == 200 for st in (st_bn, st_co, st_hr)) and all(x for x in (m_bn, m_co, m_hr)),
+                  str((st_bn, st_co, st_hr)))
+            for nm, eid in [("대대장", e_bn), ("중대장", e_co), ("인사과장", e_hr)]:
+                rr = pt_admin.post(base7 + f"/api/hq/enlistments/{eid}/approve", json={"note": nm + " 배치"}, timeout=10)
+                check(f"전 직책 준비: 총괄 승인({nm} · 보직만 부여 · DB tier member 유지) → 200", rr.status_code == 200, rr.text[:200])
+
+            # 대기 전입 신청 6건 (승인 소진용)
+            _, _, a_bn_co, _ = pt_register("ptbnco", "갑일중", 10, 20)        # 1대대 1중대 · 군사경찰
+            _, _, a_bn_bn, _ = pt_register("ptbnbn", "갑일대", 9, 22)         # 1대대 · 대대 주임원사
+            _, _, a_other_bn, _ = pt_register("ptothbn", "을이대", 17, 20)    # 2대대 3중대 · 군사경찰
+            _, _, a_co_ok, _ = pt_register("ptcook", "병일중", 10, 20)        # 1대대 1중대 · 군사경찰
+            _, _, a_other_co, _ = pt_register("ptothco", "정이중", 13, 20)    # 1대대 2중대 · 군사경찰
+            _, _, a_keep, _ = pt_register("ptkeep", "무잔류", 10, 20)        # 무직책 변경 후 403 검증용
+            check("전 직책 준비: (대기 전입 신청 6건 → 200",
+                  all(x for x in (a_bn_co, a_bn_bn, a_other_bn, a_co_ok, a_other_co, a_keep)),
+                  str((a_bn_co, a_bn_bn, a_other_bn, a_co_ok, a_other_co, a_keep)))
+
+            # ── ① 대대장 (users.tier=member · 보직 대대장) ──
+            me_bn = s_bn.get(base7 + "/auth/me", timeout=10).json()["user"]
+            bn_html = s_bn.get(base7 + "/hq", timeout=10).text
+            check("대대장(member): effective_tier=battalion_cmd · effective_tier_label='대대장' (단원 아님) · 권한 집합",
+                  me_bn.get("tier") == "member" and me_bn.get("effective_tier") == "battalion_cmd"
+                  and me_bn.get("effective_tier_label") == "대대장"
+                  and {"notice.write", "notice.manage", "promotion.approve", "transfer.approve", "ban.manage", "enlistment.review", "leave.approve", "member.position.edit"} <= set(me_bn["permissions"])
+                  and not ({"points.grant", "member.edit", "role.manage", "audit.view", "users.view"} & set(me_bn["permissions"])),
+                  json.dumps({"tier": me_bn.get("tier"), "eff": me_bn.get("effective_tier"), "label": me_bn.get("effective_tier_label"), "perms": len(me_bn.get("permissions") or [])}, ensure_ascii=False)[:300])
+            check("대대장(member): /hq 상단 칩 '대대장'(tier-battalion_cmd) · '단원' 표시 없음 · 공지 관리 탭·패널·즉시 게시 체크박스 노출",
+                  'class="tier-chip tier-battalion_cmd">대대장</span>' in bn_html
+                  and 'effective_tier_label: "대대장"' in bn_html
+                  and 'tier-member">단원</span>' not in bn_html
+                  and all(k in bn_html for k in ['data-tab="notices"', 'id="panel-notices"', 'id="noticePublished"', '공지 관리']),
+                  "chip/notices tab mismatch")
+            pt_hq_js = requests.get(base7 + "/static/js/hq.js", timeout=10).text
+            check("대대장(member): /hq 4단 표시 — 인원 명부(보직·소속·직책·계급) · 전입 목록(보직·소속·직책·계급) · 변경 모달 보직(최상위 부대)/소속/직책/계급 분리",
+                  '<th>표시명</th><th>보직</th><th>소속</th><th>직책</th><th>계급</th>' in bn_html
+                  and '<th>신청자</th><th>보직</th><th>소속</th><th>직책</th><th>계급</th>' in bn_html
+                  and all(k in pt_hq_js for k in ['id="meFieldTop"', '보직 · 소속 · 직책 변경', '보직 (최상위 부대)', '>소속</label>', '>직책</label>', 'memberRoleLabels', 'enlistmentRoleLabels']),
+                  "header/modal label mismatch")
+            bn_me = s_bn.get(base7 + "/api/hq/me", timeout=10).json()["user"]
+            check("대대장(member): /api/hq/me user — effective_tier=battalion_cmd · label='대대장'",
+                  bn_me.get("effective_tier") == "battalion_cmd" and bn_me.get("effective_tier_label") == "대대장")
+            nt_bn = s_bn.get(base7 + "/api/hq/notices", timeout=10)
+            check("대대장(member): GET /api/hq/notices → 200 · can_manage=true",
+                  nt_bn.status_code == 200 and nt_bn.json().get("can_manage") is True and nt_bn.json().get("ok") is True, nt_bn.text[:200])
+            r = s_bn.post(base7 + "/api/hq/notices", json={"title": "대대장 즉시 공지", "body": "보직 대대장 자동 권한 검증", "category": "사단 공지", "published": True}, timeout=10)
+            d_bn_n = r.json() if r.status_code == 200 else {}
+            bn_notice_id = (d_bn_n.get("notice") or {}).get("id")
+            check("대대장(member): POST /api/hq/notices 즉시 게시(published=true) → 200 · published=true",
+                  r.status_code == 200 and (d_bn_n.get("notice") or {}).get("published") is True and bn_notice_id, r.text[:240])
+            r = s_bn.patch(base7 + f"/api/hq/notices/{bn_notice_id}", json={"title": "대대장 공지 수정"}, timeout=10)
+            check("대대장(member): PATCH /api/hq/notices/{id} → 200 · 제목 수정 반영",
+                  r.status_code == 200 and r.json()["notice"]["title"] == "대대장 공지 수정", r.text[:200])
+            r_d = s_bn.post(base7 + "/api/hq/notices", json={"title": "대대장 초안", "body": "초안→게시→삭제 검증", "category": "사단 공지"}, timeout=10)
+            bn_draft_id = ((r_d.json() if r_d.status_code == 200 else {}).get("notice") or {}).get("id")
+            r_p = s_bn.patch(base7 + f"/api/hq/notices/{bn_draft_id}", json={"published": True}, timeout=10) if bn_draft_id else None
+            r_del = s_bn.delete(base7 + f"/api/hq/notices/{bn_draft_id}", timeout=10) if bn_draft_id else None
+            r_del2 = s_bn.delete(base7 + f"/api/hq/notices/{bn_notice_id}", timeout=10)
+            check("대대장(member): 초안 작성 → 게시(PATCH) → 삭제(DELETE) 모두 200",
+                  r_d.status_code == 200 and (r_d.json().get("notice") or {}).get("published") is False
+                  and r_p is not None and r_p.status_code == 200 and r_p.json()["notice"]["published"] is True
+                  and r_del is not None and r_del.status_code == 200 and r_del2.status_code == 200,
+                  (r_d.text[:120] + " / " + (r_p.text[:120] if r_p is not None else "") + " / " + (r_del.text[:120] if r_del is not None else "")))
+            el_bn = s_bn.get(base7 + "/api/hq/enlistments", timeout=10).json()
+            rows_bn = {x["id"]: x for x in el_bn["items"]}
+            check("대대장(member): 전입 심사 목록 — 1대대·1중대 true · 2대대 false (can_review)",
+                  rows_bn[a_bn_co]["can_review"] is True and rows_bn[a_bn_bn]["can_review"] is True and rows_bn[a_other_bn]["can_review"] is False,
+                  json.dumps({k: rows_bn[k]["can_review"] for k in (a_bn_co, a_bn_bn, a_other_bn)}, ensure_ascii=False))
+            r1 = s_bn.post(base7 + f"/api/hq/enlistments/{a_bn_co}/approve", json={"note": "대대장 승인"}, timeout=10)
+            check("대대장(member): 하위 중대(1대대 1중대) 전입 승인 → 200",
+                  r1.status_code == 200 and (r1.json().get("enlistment") or {}).get("status") == "approved", r1.text[:240])
+            r2 = s_bn.post(base7 + f"/api/hq/enlistments/{a_bn_bn}/approve", json={"note": "대대장 승인"}, timeout=10)
+            check("대대장(member): 해당 대대(제1대대) 전입 승인 → 200",
+                  r2.status_code == 200 and (r2.json().get("enlistment") or {}).get("status") == "approved", r2.text[:240])
+            r3 = s_bn.post(base7 + f"/api/hq/enlistments/{a_other_bn}/approve", json={}, timeout=10)
+            check("대대장(member): 타 대대(2대대 3중대) 전입 승인 → 403 APPROVER_SCOPE_MISMATCH",
+                  r3.status_code == 403 and err_code(r3)[0] == "APPROVER_SCOPE_MISMATCH", r3.text[:200])
+            # 명부 API 의 4단 구성 데이터(보직·소속·직책·계급)
+            mem_bn = s_bn.get(base7 + "/api/hq/members", timeout=10).json()
+            row_bn = [x for x in mem_bn["items"] if x["id"] == m_bn][0]
+            chain_bn = [u["name"] for u in (row_bn.get("unit_chain") or []) if u.get("kind") != "root"]
+            check("대대장(member): 명부 API 4단 데이터 — 보직=군사경찰단(unit_chain[1]) · 소속=제1대대 · 직책=대대장 · 계급=이병",
+                  chain_bn == ["군사경찰단", "제1대대"] and (row_bn.get("position") or {}).get("name") == "대대장" and row_bn.get("rank") == "이병",
+                  json.dumps({"chain": chain_bn, "pos": (row_bn.get("position") or {}).get("name"), "rank": row_bn.get("rank")}, ensure_ascii=False))
+
+            # ── ② 중대장 (users.tier=member · 보직 중대장) ──
+            me_co = s_co.get(base7 + "/auth/me", timeout=10).json()["user"]
+            co_html = s_co.get(base7 + "/hq", timeout=10).text
+            check("중대장(member): effective_tier=company_cmd · effective_tier_label='중대장' · notice.write 있음 · notice.manage 없음",
+                  me_co.get("tier") == "member" and me_co.get("effective_tier") == "company_cmd"
+                  and me_co.get("effective_tier_label") == "중대장"
+                  and "notice.write" in me_co["permissions"] and "notice.manage" not in me_co["permissions"]
+                  and {"enlistment.review", "leave.approve", "member.position.edit"} <= set(me_co["permissions"]),
+                  json.dumps({"eff": me_co.get("effective_tier"), "label": me_co.get("effective_tier_label"), "perms": me_co.get("permissions")}, ensure_ascii=False)[:300])
+            check("중대장(member): /hq '중대 공지' 탭 · 즉시 게시 체크박스 없음 · 칩 '중대장'",
+                  all(k in co_html for k in ['data-tab="notices"', 'id="panel-notices"', '중대 공지'])
+                  and 'id="noticePublished"' not in co_html
+                  and 'class="tier-chip tier-company_cmd">중대장</span>' in co_html,
+                  "company notice tab mismatch")
+            nt_co = s_co.get(base7 + "/api/hq/notices", timeout=10)
+            check("중대장(member): GET /api/hq/notices → 200 · can_manage=false",
+                  nt_co.status_code == 200 and nt_co.json().get("can_manage") is False and nt_co.json().get("ok") is True, nt_co.text[:200])
+            r = s_co.post(base7 + "/api/hq/notices", json={"title": "1중대 공지", "body": "중대장 보직 자동 권한", "category": "중대 공지", "published": True}, timeout=10)
+            d_co_n = r.json() if r.status_code == 200 else {}
+            co_notice_id = (d_co_n.get("notice") or {}).get("id")
+            check("중대장(member): POST /api/hq/notices → 200 · 초안 저장(published=false) + 안내문",
+                  r.status_code == 200 and (d_co_n.get("notice") or {}).get("published") is False and d_co_n.get("published_note") and co_notice_id, r.text[:240])
+            r_p = s_co.patch(base7 + f"/api/hq/notices/{co_notice_id}", json={"published": True}, timeout=10)
+            r_del = s_co.delete(base7 + f"/api/hq/notices/{co_notice_id}", timeout=10)
+            check("중대장(member): 게시(PATCH)·삭제(DELETE) → 403 PERMISSION_DENIED (notice.manage 없음)",
+                  r_p.status_code == 403 and err_code(r_p)[0] == "PERMISSION_DENIED"
+                  and r_del.status_code == 403 and err_code(r_del)[0] == "PERMISSION_DENIED",
+                  f"patch={r_p.status_code} delete={r_del.status_code}")
+            # 초안 정리는 admin
+            pt_admin.delete(base7 + f"/api/hq/notices/{co_notice_id}", timeout=10)
+            el_co = s_co.get(base7 + "/api/hq/enlistments", timeout=10).json()
+            rows_co = {x["id"]: x for x in el_co["items"]}
+            check("중대장(member): 전입 심사 목록 — 1중대 true · 2중대/1대대 false (can_review)",
+                  rows_co[a_co_ok]["can_review"] is True and rows_co[a_other_co]["can_review"] is False and rows_co[a_bn_bn]["can_review"] is False,
+                  json.dumps({k: rows_co[k]["can_review"] for k in (a_co_ok, a_other_co, a_bn_bn)}, ensure_ascii=False))
+            r1 = s_co.post(base7 + f"/api/hq/enlistments/{a_co_ok}/approve", json={"note": "중대장 승인"}, timeout=10)
+            check("중대장(member): 해당 중대(1중대) 전입 승인 → 200",
+                  r1.status_code == 200 and (r1.json().get("enlistment") or {}).get("status") == "approved", r1.text[:240])
+            r2 = s_co.post(base7 + f"/api/hq/enlistments/{a_other_co}/approve", json={}, timeout=10)
+            check("중대장(member): 타 중대(2중대) 전입 승인 → 403 APPROVER_SCOPE_MISMATCH",
+                  r2.status_code == 403 and err_code(r2)[0] == "APPROVER_SCOPE_MISMATCH", r2.text[:200])
+
+            # ── ③ 인사과장 (users.tier=member · 보직 인사과장) ──
+            me_hr = s_hr.get(base7 + "/auth/me", timeout=10).json()["user"]
+            hr_html = s_hr.get(base7 + "/hq", timeout=10).text
+            check("인사과장(member): effective_tier=hr · effective_tier_label='인사과장' · 포인트 지급 권한",
+                  me_hr.get("tier") == "member" and me_hr.get("effective_tier") == "hr"
+                  and me_hr.get("effective_tier_label") == "인사과장"
+                  and {"points.grant", "points.view", "member.edit", "roster.view", "promotion.review"} <= set(me_hr["permissions"])
+                  and "notice.write" not in me_hr["permissions"] and "enlistment.review" not in me_hr["permissions"],
+                  json.dumps({"eff": me_hr.get("effective_tier"), "label": me_hr.get("effective_tier_label"), "perms": me_hr.get("permissions")}, ensure_ascii=False)[:300])
+            check("인사과장(member): /hq 포인트 관리 탭 · 공지 탭 없음 · 칩 '인사과장'",
+                  all(k in hr_html for k in ['data-tab="points"', 'id="panel-points"'])
+                  and 'data-tab="notices"' not in hr_html
+                  and 'class="tier-chip tier-hr">인사과장</span>' in hr_html, "hr tabs/chip mismatch")
+            r = s_hr.post(base7 + "/api/hq/points", json={"member_id": m_co, "delta": 25, "reason": "인사과장 보직 권한 검증", "category": "활동"}, timeout=10)
+            check("인사과장(member): POST /api/hq/points → 200 · 25P 지급",
+                  r.status_code == 200 and (r.json().get("summary") or {}).get("total") == 25, r.text[:240])
+            check("인사과장(member): 공지 조회 → 403 (notice.write 없음)",
+                  s_hr.get(base7 + "/api/hq/notices", timeout=10).status_code == 403)
+
+            # ── ④ 보직을 무직책으로 변경 → 자동 복귀 (대대장 → 단원) ──
+            rr = pt_admin.patch(base7 + f"/api/hq/members/{m_bn}/assignment", json={"position_id": 32}, timeout=10)
+            me_bn2 = s_bn.get(base7 + "/auth/me", timeout=10).json()["user"]
+            bn_html2 = s_bn.get(base7 + "/hq", timeout=10).text
+            check("대대장 → 무직책 변경: effective_tier=member · label='단원' · 권한 member 복귀 · 공지 탭 미노출",
+                  rr.status_code == 200 and me_bn2.get("tier") == "member" and me_bn2.get("effective_tier") == "member"
+                  and me_bn2.get("effective_tier_label") == "단원"
+                  and set(me_bn2["permissions"]) == set(_pt_rules.permissions_for("member"))
+                  and bn_html2.count('data-tab="') == 3 and 'data-tab="notices"' not in bn_html2,
+                  json.dumps({"eff": me_bn2.get("effective_tier"), "label": me_bn2.get("effective_tier_label"), "tabs": bn_html2.count('data-tab="')}, ensure_ascii=False)[:240])
+            r = s_bn.post(base7 + "/api/hq/notices", json={"title": "해제 후 공지", "body": "권한 없음", "category": "사단 공지"}, timeout=10)
+            check("대대장 → 무직책 변경 후 공지 작성 → 403 PERMISSION_DENIED",
+                  r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:160])
+            r = s_bn.post(base7 + f"/api/hq/enlistments/{a_keep}/approve", json={}, timeout=10)
+            check("대대장 → 무직책 변경 후 전입 승인 → 403", r.status_code == 403, r.text[:160])
+
+            # ── ⑤ 기존 권한 회귀 없음: 총관리자(admin)·군수·국방부 차관 ──
+            me_ad7 = pt_admin.get(base7 + "/auth/me", timeout=10).json()["user"]
+            check("회귀 없음: 총관리자(admin) — tier=admin · label='총관리자' · 전체 25권한 · effective_tier=admin",
+                  me_ad7.get("tier") == "admin" and me_ad7.get("effective_tier") == "admin"
+                  and me_ad7.get("effective_tier_label") == "총관리자" and len(me_ad7.get("permissions") or []) == 25,
+                  json.dumps({"tier": me_ad7.get("tier"), "eff": me_ad7.get("effective_tier"), "label": me_ad7.get("effective_tier_label")}, ensure_ascii=False))
+            _, m_gun, e_gun, st_gun = pt_register("ptgunsu", "군수관", 30, 25)   # 군수부대 본부 · 군수
+            pt_admin.post(base7 + f"/api/hq/enlistments/{e_gun}/approve", json={"note": "군수 배치"}, timeout=10)
+            me_gun = [x for x in pt_admin.get(base7 + "/api/hq/members", timeout=10).json()["items"] if x["id"] == m_gun][0]
+            s_gun = login_discord_user(base7, "ptgunsu")
+            me_gun_u = s_gun.get(base7 + "/auth/me", timeout=10).json()["user"]
+            check("회귀 없음: 군수(member) — effective_tier=admin · label='총괄(군수)' · 전체 25권한",
+                  me_gun_u.get("effective_tier") == "admin" and me_gun_u.get("effective_tier_label") == "총괄(군수)"
+                  and len(me_gun_u.get("permissions") or []) == 25 and st_gun == 200 and me_gun.get("position", {}).get("name") == "군수",
+                  json.dumps({"eff": me_gun_u.get("effective_tier"), "label": me_gun_u.get("effective_tier_label")}, ensure_ascii=False))
+            r_gn = s_gun.post(base7 + "/api/hq/notices", json={"title": "군수 공지", "body": "군수 총괄 권한 회귀 검증", "category": "육군 본부", "published": True}, timeout=10)
+            check("회귀 없음: 군수 — 공지 작성+즉시 게시 → 200", r_gn.status_code == 200 and (r_gn.json().get("notice") or {}).get("published") is True, r_gn.text[:200])
+            _, m_dep7, e_dep7, st_dep7 = pt_register("ptdep", "차관관", 2, 28)    # 육군본부 · 국방부 차관
+            pt_admin.post(base7 + f"/api/hq/enlistments/{e_dep7}/approve", json={"note": "차관 배치"}, timeout=10)
+            s_dep7 = login_discord_user(base7, "ptdep")
+            me_dep7 = s_dep7.get(base7 + "/auth/me", timeout=10).json()["user"]
+            check("회귀 없음: 국방부 차관(member) — effective_tier=admin · label='국방부 차관' · 전체 25권한",
+                  me_dep7.get("effective_tier") == "admin" and me_dep7.get("effective_tier_label") == "국방부 차관"
+                  and len(me_dep7.get("permissions") or []) == 25, json.dumps({"eff": me_dep7.get("effective_tier"), "label": me_dep7.get("effective_tier_label")}, ensure_ascii=False))
+        finally:
+            try:
+                p7.send_signal(signal.SIGTERM); p7.wait(timeout=8)
+            except Exception:
+                try: p7.kill()
+                except Exception: pass
+            lf7.close()
+
+        # ══════════════════════════════════════════════════════════
         if PG_MODE:
             print("\n[11] Postgres(Neon) 모드 — 영구 저장 · 서버 재시작 후 데이터 지속 · /api/public/overview 반영")
             # 11-1. 재시작 전 공개 overview — 회원가입·전입 승인·포인트·진급 승인·휴가·전출·상벌·제명·티어 변경 반영

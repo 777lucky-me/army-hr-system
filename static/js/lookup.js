@@ -47,7 +47,7 @@
       "<dt>서버 표시명</dt><dd>" + A.esc(m.server_nickname || "—") + "</dd>" +
       "<dt>인증 닉네임</dt><dd>" + A.esc(m.verification_nickname || "미확인") + "</dd>" +
       "<dt>계급</dt><dd>" + A.rankBadge(m.rank) + "</dd>" +
-      "<dt>보직</dt><dd>" + A.positionChip(m.position) + "</dd>" +
+      "<dt>직책</dt><dd>" + A.positionChip(m.position) + "</dd>" +
       "<dt>소속(편제)</dt><dd>" + unitLine + chain + "</dd>" +
       "<dt>전입 시각</dt><dd>" + A.esc(m.joined_at || "미확인") + "</dd>" +
       "<dt>제명 여부</dt><dd>" + banRow + "</dd>" +

@@ -491,6 +491,48 @@ TIER_RANK = {"member": 0, "hr": 1, "company_cmd": 2, "battalion_cmd": 3, "admin"
 # 최고지휘부(hq) 직책 자동 실효 티어 — 군수와 동일하게 총괄(admin) 전체 권한
 HQ_AUTO_MIN_TIER = "admin"
 
+# ── 전체 29종 보직 → 최소 실효 티어 매핑 ────────────────────────────────
+# DB users.tier 가 낮아도(예: member) 명부 보직에 따라 최소 이 티어의 권한을 자동 부여한다.
+#   · effective_tier(tier, scope, name) = max(DB tier, 이 매핑의 최소 티어)  (DB tier == 'admin' 은 항상 'admin')
+#   · DB tier 가 더 높으면 DB tier 유지 · 보직이 바뀌면 자동 해제(DB users.tier 컬럼은 변경하지 않음)
+#   · admin         : 군수(logistics scope 포함) · 최고지휘부 6종(정식 명칭 + 별칭)
+#   · battalion_cmd : 사단장·부사단장·참모장·주임원사·군사경찰단장·부단장·특수임무대장·대대장·부대대장·대대 주임원사
+#   · company_cmd   : 중대장·부중대장·행보관
+#   · hr            : 인사과장·인사담당관
+#   · member        : 교관·수사관·특수임무요원·군사경찰·일반병·작전장교·무직책
+POSITION_MIN_TIER: dict[str, str] = {
+    # admin — 최고지휘부(hq) 직책 6종 + 하위 호환 별칭 + 군수
+    **{n: "admin" for n in HQ_POSITION_NAMES},
+    **{n: "admin" for n in HQ_POSITION_ALIASES},
+    **{n: "admin" for n in LOGISTICS_POSITION_NAMES},
+    # battalion_cmd — 공지 작성·게시·삭제 · 진급 최종 승인 · 휴가/전출 승인 · 전입 심사 · 보직 변경 · 상벌 심의 · 제명 관리 · 인원 명부
+    "사단장": "battalion_cmd",
+    "부사단장": "battalion_cmd",
+    "참모장": "battalion_cmd",
+    "주임원사": "battalion_cmd",
+    "군사경찰단장": "battalion_cmd",
+    "부단장": "battalion_cmd",
+    "특수임무대장": "battalion_cmd",
+    "대대장": "battalion_cmd",
+    "부대대장": "battalion_cmd",
+    "대대 주임원사": "battalion_cmd",
+    # company_cmd — 중대 공지 작성 · 전입 심사 · 휴가 승인 · 소속 중대 보직 · 상벌 추천 · 인원 명부
+    "중대장": "company_cmd",
+    "부중대장": "company_cmd",
+    "행보관": "company_cmd",
+    # hr — 포인트 지급/차감 · 인원 명부 수정 · 진급 검토/추천
+    "인사과장": "hr",
+    "인사담당관": "hr",
+    # member — 지휘·인사 권한이 없는 병과·참모·요원·병사·무직책
+    "교관": "member",
+    "수사관": "member",
+    "특수임무요원": "member",
+    "군사경찰": "member",
+    "일반병": "member",
+    "작전장교": "member",
+    "무직책": "member",
+}
+
 
 def is_hq_position(position_name: str | None = None, position_scope: str | None = None) -> bool:
     """최고지휘부(hq) 직책 여부 — 참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자."""
@@ -506,16 +548,27 @@ def is_logistics_position(position_scope: str | None = None, position_name: str 
     return position_scope == "logistics" or position_name in LOGISTICS_POSITION_NAMES
 
 
+def position_min_tier(position_scope: str | None = None, position_name: str | None = None) -> str:
+    """보직(명부 직책)에 따른 최소 실효 티어 — 매핑에 없으면 'member'."""
+    if is_logistics_position(position_scope, position_name) or is_hq_position(position_name, position_scope):
+        return "admin"
+    if position_name and position_name in POSITION_MIN_TIER:
+        return POSITION_MIN_TIER[position_name]
+    return "member"
+
+
 def effective_tier(tier: str, position_scope: str | None = None, position_name: str | None = None) -> str:
     """DB users.tier + 연결 명부 보직 → 실효 티어 (권한·탭 계산용 · DB 컬럼은 변경하지 않음).
 
+    항상 max(DB users.tier, POSITION_MIN_TIER[보직]) 을 반환한다 (DB tier == 'admin' 은 항상 'admin').
     · 군수 직책(logistics scope 또는 직책명 '군수')은 users.tier 가 무엇이든 admin 과 동일한
       실효 권한(effective_tier = 'admin', 전체 15개 탭 · 전체 PERMISSION_LABELS)을 부여한다.
       보직이 바뀌면 자동 해제.
     · 최고지휘부(hq) 직책(참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자)도
       군수와 동일하게 effective_tier = 'admin' (전체 15개 탭 · 전체 25개 권한)을 부여한다.
       보직이 바뀌면 자동 해제(DB users.tier 가 admin 이 아닌 한).
-    · admin 은 원래 users.tier == 'admin' 일 때도 admin 으로 유지한다.
+    · 지휘부 보직(대대장·부대대장·사단장·군사경찰단장 등)은 battalion_cmd, 중대장·부중대장·행보관은
+      company_cmd, 인사과장·인사담당관은 hr 최소 권한을 자동 부여한다. DB tier 가 더 높으면 DB tier 유지.
     """
     if tier == "admin":
         return tier
@@ -523,6 +576,9 @@ def effective_tier(tier: str, position_scope: str | None = None, position_name: 
         return "admin"
     if is_hq_position(position_name, position_scope):
         return "admin"
+    min_tier = position_min_tier(position_scope, position_name)
+    if TIER_RANK.get(min_tier, 0) > TIER_RANK.get(tier, 0):
+        return min_tier
     return tier
 
 
@@ -549,7 +605,8 @@ def can_approve_enlistment(rule_scope: str, approver: dict) -> bool:
     if not approver.get("in_target_top"):
         return False
     position_name = approver.get("position_name")
-    tier = approver.get("tier")
+    # raw tier 가 아니라 실효 티어(effective_tier) 기준으로 판정한다 — 보직으로 승격된 대대장·중대장도 일관되게 처리.
+    tier = approver.get("effective_tier") or approver.get("tier")
     is_top_cmd = position_name in TOP_COMMANDER_POSITION_NAMES
     in_battalion = bool(approver.get("in_target_battalion"))
     in_company = bool(approver.get("in_target_company"))

@@ -70,6 +70,40 @@
   }
   function rankLabel(r) { return r ? A.rankBadge(r, { noName: false }) : '<span class="chip chip-muted">미부여</span>'; }
 
+  // ── 4단 표시 체계: 보직(최상위 부대/병과군) · 소속(세부 부대) · 직책(직책명) · 계급 ──
+  // 보직 = 육군본부 / 제3보병사단 / 군사경찰단 / 군수부대
+  // 소속 = 제1대대 · 1중대 · 인사과 · 특수임무대 · 군사경찰단 본부 등 (최상위 부대 바로 아래면 '본부')
+  // 직책 = 대대장 · 중대장 · 행보관 · 군사경찰단장 · 사단장 · 인사과장 · 군수 · 일반병 · 무직책 등
+  // 계급 = 이병 ~ 대장 (19계급)
+  function unitRoleLabels(chain, unit) {
+    var ch = (chain || []).filter(function (u) { return u && u.kind !== "root"; });
+    var top = ch[0] || unit || null;
+    var sub = ch.slice(1).map(function (u) { return u.name; });
+    return {
+      post: top ? top.name : "—",
+      affil: top ? (sub.length ? sub.join(" ") : "본부") : "—"
+    };
+  }
+  function memberRoleLabels(m) {
+    var u = unitRoleLabels(m.unit_chain, m.unit);
+    return {
+      post: u.post,
+      affil: u.affil,
+      pos: (m.position && m.position.name) ? m.position.name : "무직책",
+      rank: m.rank || "—"
+    };
+  }
+  function enlistmentRoleLabels(x) {
+    var top = x.desired_top_unit_name || x.desired_unit_name || "";
+    var sub = [x.desired_battalion, x.desired_company].filter(Boolean);
+    return {
+      post: top || "—",
+      affil: top ? (sub.length ? sub.join(" ") : "본부") : "—",
+      pos: x.desired_position_name || "—",
+      rank: x.desired_rank || "—"
+    };
+  }
+
   // ══════════════════════════════════════════════════════════════════
   // 메타 로딩 · 공용 셀렉트
   // ══════════════════════════════════════════════════════════════════
@@ -449,8 +483,9 @@
       var enlList = s.enlistments || [];
       var latestEnl = enlList[0] || null;
       if (latestEnl) {
-        var enlPath = [latestEnl.desired_top_unit_name, latestEnl.desired_battalion, latestEnl.desired_company].filter(Boolean).join(" · ");
-        var enlTail = [latestEnl.desired_position_name, latestEnl.desired_rank].filter(Boolean).join(" · ");
+        var latestRole = enlistmentRoleLabels(latestEnl);
+        var enlPath = [latestRole.post, latestRole.affil].filter(function (v) { return v && v !== "—"; }).join(" · ");
+        var enlTail = [latestRole.pos !== "—" ? latestRole.pos : "", latestRole.rank !== "—" ? latestRole.rank : ""].filter(Boolean).join(" · ");
         if (latestEnl.status === "pending") {
           html += '<div class="callout callout-gold enl-status-banner" style="margin-bottom: 16px;"><strong>전입 승인 대기 중</strong> — ' +
             esc(enlPath || "부대") + (enlTail ? " · " + esc(enlTail) : "") +
@@ -467,11 +502,15 @@
       var pTodayStat = p.daily_limit
         ? '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + p.today_granted + "<small>/ " + p.daily_limit + 'P</small></div><div class="meter"><span style="width:' + Math.min(100, Math.round(p.today_granted / p.daily_limit * 100)) + '%"></span></div></div>'
         : '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value"><span data-count="' + p.today_granted + '">0</span><small>P</small></div><div class="stat-sub">일일 한도 없음</div></div>';
+      var myRole = memberRoleLabels(s);
       html += '<div class="card" style="margin-bottom: 16px;">' +
         '<div class="card-head"><h3>' + esc(s.display_name) + (s.server_tag ? ' <span class="chip chip-navy">' + esc(s.server_tag) + "</span>" : "") + " " + A.statusChip(s.status, "member") + "</h3>" +
         rankLabel(s.rank) + "</div>" +
-        '<div class="card-head" style="margin-bottom: 8px; gap: 8px;">' + A.positionChip(s.position) +
-        '<span class="small muted">' + esc(s.unit_path || "부대 미배속") + "</span></div>" +
+        '<dl class="kv" style="margin-top: 4px;">' +
+        "<dt>보직</dt><dd>" + esc(myRole.post) + "</dd>" +
+        "<dt>소속</dt><dd>" + esc(myRole.affil) + "</dd>" +
+        "<dt>직책</dt><dd>" + A.positionChip(s.position) + "</dd>" +
+        "<dt>계급</dt><dd>" + esc(myRole.rank) + "</dd></dl>" +
         '<div class="stat-grid cols-3" style="margin-top: 10px;">' +
         '<div class="stat"><div class="stat-label">보유 포인트</div><div class="stat-value"><span data-count="' + p.total + '">0</span><small>P</small></div><div class="stat-sub">누적 합계</div></div>' +
         pTodayStat +
@@ -499,9 +538,10 @@
           esc(x.type) + " · " + esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "") + "</span>" + A.statusChip(x.status) + "</div>";
       }, "휴가·전출 기록이 없습니다.");
       html += listBlock("전입 신청 기록", s.enlistments, function (x) {
-        var enlPath = [x.desired_top_unit_name, x.desired_battalion, x.desired_company].filter(Boolean).join(" · ") || x.desired_unit_name || "부대";
+        var er = enlistmentRoleLabels(x);
+        var enlPath = [er.post, er.affil].filter(function (v) { return v && v !== "—"; }).join(" · ") || "부대";
         return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
-          esc(enlPath) + (x.desired_position_name ? " · " + esc(x.desired_position_name) : "") + (x.desired_rank ? " · " + esc(x.desired_rank) : "") + "</span>" + A.statusChip(x.status) + "</div>";
+          esc(enlPath) + (er.pos !== "—" ? " · " + esc(er.pos) : "") + (er.rank !== "—" ? " · " + esc(er.rank) : "") + "</span>" + A.statusChip(x.status) + "</div>";
       }, "전입 신청 기록이 없습니다.");
       html += listBlock("포인트 기록", s.points_ledger, function (x) {
         return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
@@ -550,12 +590,12 @@
 
       if (data.members && data.members.length) {
         html += '<div class="card-head" style="margin-top: 18px;"><h3>인원별 기간 현황</h3><span class="small muted">기간(' + esc(p.period_id) + ")당 최대 " + data.members[0].max_steps + "단계</span></div>" +
-          '<div class="table-wrap"><table class="data"><thead><tr><th>인원</th><th>계급</th><th>보직</th><th>상태</th><th class="num">기간 포인트</th><th class="num">승인</th><th class="num">대기</th><th class="num">사용 / 한도</th><th class="num">잔여</th><th class="num">대기 신청</th></tr></thead><tbody>' +
+          '<div class="table-wrap"><table class="data"><thead><tr><th>인원</th><th>계급</th><th>직책</th><th>소속</th><th>상태</th><th class="num">기간 포인트</th><th class="num">승인</th><th class="num">대기</th><th class="num">사용 / 한도</th><th class="num">잔여</th><th class="num">대기 신청</th></tr></thead><tbody>' +
           data.members.map(function (m) {
             var use = "";
             for (var i = 0; i < m.max_steps; i++) use += i < m.steps_used ? "●" : "○";
             return "<tr><td><strong>" + esc(m.display_name) + "</strong>" + (m.server_tag ? ' <span class="small muted">[' + esc(m.server_tag) + "]</span>" : "") + "</td>" +
-              "<td>" + rankLabel(m.rank) + "</td><td>" + esc(m.position_name || "—") + "</td><td>" + A.statusChip(m.status, "member") + "</td>" +
+              "<td>" + rankLabel(m.rank) + "</td><td>" + A.positionChip({ name: m.position_name, scope: "etc" }) + "</td><td>" + esc(m.unit_name || "—") + "</td><td>" + A.statusChip(m.status, "member") + "</td>" +
               '<td class="num">' + A.fmtNumber(m.points_granted) + "P</td>" +
               '<td class="num">' + m.steps_approved + '</td><td class="num">' + m.steps_pending + "</td>" +
               '<td class="num"><span class="mono" style="letter-spacing: 2px;">' + use + "</span> " + m.steps_used + " / " + m.max_steps + "</td>" +
@@ -583,7 +623,7 @@
       state.enlistData = data;
       renderEnlistments();
     }).catch(function (err) {
-      if ($("enlistTable")) $("enlistTable").innerHTML = '<tr><td colspan="12" class="muted">' + esc(err.message) + "</td></tr>";
+      if ($("enlistTable")) $("enlistTable").innerHTML = '<tr><td colspan="11" class="muted">' + esc(err.message) + "</td></tr>";
     });
   }
 
@@ -608,7 +648,7 @@
         (data.can_review ? " · 소속 본부 승인권자만 승인/반려 가능" : " · 소속 본부 승인권자만 승인/반려 가능");
     }
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="12"><div class="empty enl-empty"><strong>' +
+      tbody.innerHTML = '<tr><td colspan="11"><div class="empty enl-empty"><strong>' +
         (filter === "all" ? "아직 들어온 전입 신청이 없습니다." : (ENL_FILTERS[filter] || filter) + " 상태의 전입 신청이 없습니다.") +
         "</strong><span>신규 입대자가 Discord 로그인 직후 전입 신청 페이지에서 제출하면 이 목록에 바로 나타납니다.</span></div></td></tr>";
       return;
@@ -626,13 +666,13 @@
       } else {
         actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
       }
+      var er = enlistmentRoleLabels(x);
       return "<tr data-row=\"" + x.id + "\"><td>" + x.id + "</td><td><strong>" + esc(x.applicant_name) + "</strong>" +
         (x.discord_handle ? '<div class="small muted">@' + esc(x.discord_handle) + "</div>" : "") + "</td>" +
-        "<td>" + esc(x.desired_top_unit_name || x.desired_unit_name || "—") + "</td>" +
-        "<td>" + esc(x.desired_battalion || "—") + "</td>" +
-        "<td>" + esc(x.desired_company || "—") + "</td>" +
-        "<td>" + esc(x.desired_position_name || "—") + "</td>" +
-        "<td>" + esc(x.desired_rank || "—") + "</td><td>" + esc(x.note || "—") + "</td>" +
+        "<td>" + esc(er.post) + "</td>" +
+        "<td>" + esc(er.affil) + "</td>" +
+        "<td>" + esc(er.pos) + "</td>" +
+        "<td>" + esc(er.rank) + "</td><td>" + esc(x.note || "—") + "</td>" +
         "<td>" + A.statusChip(x.status) + "</td>" +
         '<td><span class="chip approver-chip"' + (x.approver_reason ? ' title="' + esc(x.approver_reason) + '"' : "") + ">" + esc(x.approver_label || "—") + "</span></td>" +
         '<td class="small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
@@ -970,21 +1010,25 @@
       }
       if (!q) return true;
       var hay = [m.display_name, m.server_nickname, m.server_tag, m.verification_nickname, m.discord_handle, m.rank,
-        m.position ? m.position.name : "", m.unit ? m.unit.name : ""].join(" ").toLowerCase();
+        m.position ? m.position.name : "", m.unit ? m.unit.name : ""]
+        .concat((m.unit_chain || []).map(function (u) { return u.name; }))
+        .join(" ").toLowerCase();
       return hay.indexOf(q) >= 0;
     });
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="8" class="muted">조건에 맞는 인원이 없습니다.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="muted">조건에 맞는 인원이 없습니다.</td></tr>';
       return;
     }
     tbody.innerHTML = rows.map(function (m) {
       var pts = m.points ? '<td class="num">' + A.fmtNumber(m.points.total) + "P</td>" : '<td class="num muted">—</td>';
+      var rl = memberRoleLabels(m);
       return "<tr>" +
         '<td><button type="button" class="btn btn-sm btn-outline" data-member-open="' + m.id + '"><strong>' + esc(m.display_name) + "</strong></button>" +
         (m.server_tag ? ' <span class="chip chip-navy">' + esc(m.server_tag) + "</span>" : "") + "</td>" +
-        "<td>" + rankLabel(m.rank) + "</td>" +
+        "<td>" + esc(rl.post) + "</td>" +
+        '<td class="small">' + esc(rl.affil) + "</td>" +
         "<td>" + A.positionChip(m.position) + "</td>" +
-        '<td class="small">' + esc(m.unit ? m.unit.name : "부대 미배속") + (m.unit_path ? '<div class="muted">' + esc(m.unit_path) + "</div>" : "") + "</td>" +
+        "<td>" + rankLabel(m.rank) + "</td>" +
         "<td>" + A.statusChip(m.status, "member") + "</td>" + pts +
         '<td class="num">' + (m.period_steps_used || 0) + " / 2</td>" +
         '<td class="nowrap small">' + esc(m.joined_at || "미확인") + "</td></tr>";
@@ -1033,12 +1077,16 @@
 
   function renderMemberModal(m, meta) {
     $("memberModalTitle").innerHTML = esc(m.display_name) + (m.server_tag ? ' <span class="chip chip-navy">' + esc(m.server_tag) + "</span>" : "") + " " + A.statusChip(m.status, "member");
+    var mRole = memberRoleLabels(m);
     var html = "";
 
-    // 요약
+    // 요약 — 보직 · 소속 · 직책 · 계급 4단 표시
     html += '<div class="card card-tight" style="margin-bottom: 14px;">' +
-      '<div class="card-head" style="margin-bottom: 8px; gap: 8px;">' + rankLabel(m.rank) + A.positionChip(m.position) + "</div>" +
-      '<div class="small muted">' + esc(m.unit_path || "부대 미배속") + "</div>" +
+      '<dl class="kv" style="margin-bottom: 4px;">' +
+      "<dt>보직</dt><dd>" + esc(mRole.post) + "</dd>" +
+      "<dt>소속</dt><dd>" + esc(mRole.affil) + "</dd>" +
+      "<dt>직책</dt><dd>" + A.positionChip(m.position) + "</dd>" +
+      "<dt>계급</dt><dd>" + rankLabel(m.rank) + "</dd></dl>" +
       '<div class="stat-grid cols-3" style="margin-top: 12px;">' +
       (m.points
         ? '<div class="stat"><div class="stat-label">보유 포인트</div><div class="stat-value">' + A.fmtNumber(m.points.total) + '<small>P</small></div><div class="stat-sub">누적 합계</div></div>' +
@@ -1083,25 +1131,62 @@
     }
     html += "</div>";
 
-    // 보직·부대 변경 (중대장 이상)
+    // 보직·소속·직책·계급 변경 (중대장 이상)
+    var assignGroups = null;
     if (has("member.position.edit")) {
       var ao = assignmentOptions(meta);
-      var posOpts = '<option value="">보직 선택</option>' + ao.positions.map(function (p) {
-        return '<option value="' + p.id + '"' + (m.position && m.position.id === p.id ? " selected" : "") + ">" + esc(p.name) + " (" + esc(p.scope_label) + ")</option>";
+      var unitById = {};
+      meta.units.forEach(function (u) { unitById[u.id] = u; });
+      function topOfUnit(uid) {
+        var cur = unitById[uid], guard = 0;
+        while (cur && cur.parent_id !== null && unitById[cur.parent_id] && unitById[cur.parent_id].kind !== "root" && guard < 12) {
+          cur = unitById[cur.parent_id]; guard++;
+        }
+        return cur;
+      }
+      var topGroups = {};
+      ao.units.forEach(function (u) {
+        var t = topOfUnit(u.id) || u;
+        if (!topGroups[t.id]) topGroups[t.id] = { unit: t, units: [] };
+        topGroups[t.id].units.push(u);
+      });
+      assignGroups = Object.keys(topGroups).map(function (k) { return topGroups[k]; })
+        .sort(function (a, b) { return (a.unit.sort_order || 0) - (b.unit.sort_order || 0); });
+      var chainNoRoot = (m.unit_chain || []).filter(function (u) { return u.kind !== "root"; });
+      var curTopId = chainNoRoot.length ? chainNoRoot[0].id : (assignGroups.length ? assignGroups[0].unit.id : "");
+      var curUnitId = m.unit ? m.unit.id : "";
+      function groupOf(topId) {
+        var found = null;
+        assignGroups.forEach(function (x) { if (String(x.unit.id) === String(topId)) found = x; });
+        return found;
+      }
+      function unitOptionsFor(topId) {
+        var g = groupOf(topId);
+        var list = g ? g.units : [];
+        return '<option value="">소속 선택</option>' + list.map(function (u) {
+          var label = (g && u.id === g.unit.id) ? "본부" : u.name;
+          return '<option value="' + u.id + '"' + (String(u.id) === String(curUnitId) ? " selected" : "") + ">" + esc(label) + " (" + esc(u.kind_label) + ")</option>";
+        }).join("");
+      }
+      var topOpts = assignGroups.map(function (x) {
+        return '<option value="' + x.unit.id + '"' + (String(x.unit.id) === String(curTopId) ? " selected" : "") + ">" + esc(x.unit.name) + "</option>";
       }).join("");
-      var unitOpts = '<option value="">부대 선택</option>' + ao.units.map(function (u) {
-        return '<option value="' + u.id + '"' + (m.unit && m.unit.id === u.id ? " selected" : "") + ">" + esc(u.name) + " (" + esc(u.kind_label) + ")</option>";
+      var posOpts = '<option value="">직책 선택</option>' + ao.positions.map(function (p) {
+        return '<option value="' + p.id + '"' + (m.position && m.position.id === p.id ? " selected" : "") + ">" + esc(p.name) + "</option>";
       }).join("");
       var effCmdTier = me.effective_tier || me.tier;
-      var scopeNote = effCmdTier === "company_cmd" ? "중대장은 중대급 보직/부대만 변경할 수 있습니다." :
-        effCmdTier === "battalion_cmd" ? "대대장은 사단·군사경찰단·최고지휘부 보직을 제외한 모든 보직(중대장 임명 포함)을 변경할 수 있습니다." :
-        "총관리자는 모든 보직·부대를 변경할 수 있습니다.";
-      html += '<div class="card card-tight" style="margin-bottom: 14px;"><h3 style="font-size: 1rem;">보직 · 소속 부대 변경</h3>' +
+      var scopeNote = effCmdTier === "company_cmd" ? "중대장은 중대급 직책/소속만 변경할 수 있습니다." :
+        effCmdTier === "battalion_cmd" ? "대대장은 사단·군사경찰단·최고지휘부 직책을 제외한 모든 직책(중대장 임명 포함)을 변경할 수 있습니다." :
+        "총관리자는 모든 보직·소속·직책을 변경할 수 있습니다.";
+      html += '<div class="card card-tight" style="margin-bottom: 14px;"><h3 style="font-size: 1rem;">보직 · 소속 · 직책 변경</h3>' +
         '<form id="memberAssignForm" class="form-grid cols-3" autocomplete="off">' +
-        '<div class="field"><label for="meFieldPosition">보직</label><select id="meFieldPosition">' + posOpts + "</select></div>" +
-        '<div class="field"><label for="meFieldUnit">소속 부대</label><select id="meFieldUnit">' + unitOpts + "</select></div>" +
-        '<div class="field" style="justify-content: flex-end;"><button class="btn btn-primary btn-sm" type="submit" style="width: 100%;">보직/부대 저장</button></div>' +
-        '<div class="full small muted">' + esc(scopeNote) + "</div>" +
+        '<div class="field"><label for="meFieldTop">보직 (최상위 부대)</label><select id="meFieldTop">' + topOpts + "</select></div>" +
+        '<div class="field"><label for="meFieldUnit">소속</label><select id="meFieldUnit">' + unitOptionsFor(curTopId) + "</select></div>" +
+        '<div class="field"><label for="meFieldPosition">직책</label><select id="meFieldPosition">' + posOpts + "</select></div>" +
+        '<div class="field"><label>계급</label><div style="min-height: 44px; display: flex; align-items: center;">' + rankLabel(m.rank) +
+          '<span class="small muted" style="margin-left: 8px;">' + (has("member.edit") ? "기본 정보에서 변경" : "계급 변경은 인사과 이상") + "</span></div></div>" +
+        '<div class="full btn-row"><button class="btn btn-primary btn-sm" type="submit">보직 · 소속 · 직책 저장</button>' +
+        '<span class="small muted">' + esc(scopeNote) + "</span></div>" +
         "</form></div>";
     }
 
@@ -1164,18 +1249,33 @@
     }
     if (has("member.position.edit")) {
       var assignForm = $("memberAssignForm");
+      var topSel = $("meFieldTop");
+      var unitSel = $("meFieldUnit");
+      var roleGroups = assignGroups || [];
+      if (topSel && unitSel) {
+        topSel.addEventListener("change", function () {
+          var g = null;
+          roleGroups.forEach(function (x) { if (String(x.unit.id) === String(topSel.value)) g = x; });
+          var list = g ? g.units : [];
+          unitSel.innerHTML = '<option value="">소속 선택</option>' + list.map(function (u) {
+            var label = (g && u.id === g.unit.id) ? "본부" : u.name;
+            return '<option value="' + u.id + '">' + esc(label) + " (" + esc(u.kind_label) + ")</option>";
+          }).join("");
+        });
+      }
       assignForm.addEventListener("submit", function (ev) {
         ev.preventDefault();
         var pid = $("meFieldPosition").value;
         var uid = $("meFieldUnit").value;
-        if (!pid || !uid) return A.toast("보직과 소속 부대를 모두 선택하세요.", "error");
+        if (!pid || !uid) return A.toast("소속과 직책을 모두 선택하세요.", "error");
         var payload = {};
         if (Number(pid) !== (m.position ? m.position.id : null)) payload.position_id = Number(pid);
         if (Number(uid) !== (m.unit ? m.unit.id : null)) payload.unit_id = Number(uid);
         if (!Object.keys(payload).length) return A.toast("변경된 내용이 없습니다.", "info");
         A.api("/api/hq/members/" + m.id + "/assignment", { method: "PATCH", body: payload }).then(function (res) {
           if (Fx) Fx.play("point");
-          A.toast("보직·소속 부대를 변경했습니다. (" + (res.member.position ? res.member.position.name : "—") + " · " + (res.member.unit ? res.member.unit.name : "—") + ")", "ok");
+          var rr = memberRoleLabels(res.member);
+          A.toast("보직·소속·직책을 변경했습니다. (" + rr.post + " · " + rr.affil + " · " + rr.pos + ")", "ok");
           loadMembersCache(true).then(renderMembersTable).catch(function () {});
           openMemberModal(m.id);
         }).catch(function (err) { handleErr(err); openMemberModal(m.id); });

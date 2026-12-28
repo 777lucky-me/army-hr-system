@@ -81,7 +81,7 @@
   }
 
   function positionChip(pos) {
-    if (!pos || !pos.name) return '<span class="chip chip-muted">보직 미부여</span>';
+    if (!pos || !pos.name) return '<span class="chip chip-muted">직책 미부여</span>';
     return '<span class="pos-chip pos-' + esc(pos.scope || "etc") + '" title="' + esc(pos.scope_label || pos.scope || "") + '">' + esc(pos.name) + "</span>";
   }
 
