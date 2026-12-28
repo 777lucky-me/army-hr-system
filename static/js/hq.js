@@ -92,8 +92,17 @@
       position: $("enlistPosition"),
       rank: $("enlistRank"),
       defaultPositionName: "일반병",
-      defaultRank: "이병"
+      defaultRank: "이병",
+      onChange: updateEnlistApproverHint
     });
+    updateEnlistApproverHint(state.enlistHierarchy.selection());
+  }
+
+  function updateEnlistApproverHint(sel) {
+    var el = $("enlistApproverHint");
+    if (!el) return;
+    var label = A.enlistmentApproverLabel(state.meta, sel);
+    el.textContent = label ? "예상 승인권자: " + label : "";
   }
 
   function optionsFrom(list, labelFn, keepValue, blankLabel) {
@@ -525,21 +534,21 @@
 
   function loadEnlistments() {
     return A.api("/api/hq/enlistments").then(function (data) {
-      $("enlistListInfo").textContent = "총 " + data.total + "건" + (data.can_review ? " · 중대장 이상 승인/반려 가능" : " · 승인은 중대장 이상");
+      $("enlistListInfo").textContent = "총 " + data.total + "건" + (data.can_review ? " · 소속 본부 승인권자만 승인/반려 가능" : " · 승인은 소속 본부 승인권자");
       var tbody = $("enlistTable");
       if (!data.items.length) {
-        tbody.innerHTML = '<tr><td colspan="11" class="muted">전입 신청 기록이 없습니다.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="12" class="muted">전입 신청 기록이 없습니다.</td></tr>';
         return;
       }
       tbody.innerHTML = data.items.map(function (x) {
         var actions = "";
         if (x.status === "pending") {
-          if (data.can_review) {
+          if (x.can_review) {
             actions = '<div class="row-actions"><input type="text" data-note="' + x.id + '" placeholder="처리 메모(선택)">' +
               '<button class="btn btn-sm btn-ok" data-approve="' + x.id + '" data-name="' + esc(x.applicant_name) + '">승인</button>' +
               '<button class="btn btn-sm btn-danger" data-reject="' + x.id + '" data-name="' + esc(x.applicant_name) + '">반려</button></div>';
           } else {
-            actions = '<span class="small muted">검토 중</span>';
+            actions = '<span class="small muted"' + (x.approver_reason ? ' title="' + esc(x.approver_reason) + '"' : "") + '>소속 본부 대기</span>';
           }
         } else {
           actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
@@ -551,11 +560,13 @@
           "<td>" + esc(x.desired_company || "—") + "</td>" +
           "<td>" + esc(x.desired_position_name || "—") + "</td>" +
           "<td>" + esc(x.desired_rank || "—") + "</td><td>" + esc(x.note || "—") + "</td>" +
-          "<td>" + A.statusChip(x.status) + '</td><td class="small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
+          "<td>" + A.statusChip(x.status) + "</td>" +
+          '<td><span class="chip"' + (x.approver_reason ? ' title="' + esc(x.approver_reason) + '"' : "") + ">" + esc(x.approver_label || "—") + "</span></td>" +
+          '<td class="small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
       }).join("");
       bindEnlistActions(tbody);
     }).catch(function (err) {
-      $("enlistTable").innerHTML = '<tr><td colspan="11" class="muted">' + esc(err.message) + "</td></tr>";
+      $("enlistTable").innerHTML = '<tr><td colspan="12" class="muted">' + esc(err.message) + "</td></tr>";
     });
   }
 
@@ -610,7 +621,7 @@
     A.api("/api/hq/enlistments", { method: "POST", body: payload }).then(function () {
       btn.disabled = false;
       if (Fx) Fx.play("point");
-      A.toast("전입 신청을 접수했습니다. 중대장 이상의 승인을 기다려 주세요.", "ok");
+      A.toast("전입 신청을 접수했습니다. 소속 본부 승인권자의 승인을 기다려 주세요.", "ok");
       $("enlistNote").value = "";
       loadEnlistments(); loadSummary();
       ensureSelf(true).catch(function () {});

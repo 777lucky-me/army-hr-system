@@ -109,8 +109,8 @@ TIER_LABELS = {
 TIER_DESCRIPTIONS = {
     "member": "본인 정보 조회 · 전입 신청 · 휴가·전출 신청 · 진급 신청",
     "hr": "포인트 지급/차감(일일 200P 한도) · 포인트 내역 · 인원 명부 수정 · 진급 검토/추천",
-    "company_cmd": "전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 중대 공지 작성 · 상벌 추천",
-    "battalion_cmd": "중대장 권한 전체 + 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 제명 등록/해제",
+    "company_cmd": "소속 중대 전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 중대 공지 작성 · 상벌 추천",
+    "battalion_cmd": "중대장 권한 전체 + 소속 대대 전입 승인/반려 · 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 제명 등록/해제",
     "admin": "전체 권한 + 역할/권한 매핑 · 감사 로그 · 접속 기록 · 공지 게시/삭제",
 }
 # 상위 티어 판정 우선순위 (여러 역할 보유 시)
@@ -354,3 +354,137 @@ def format_kst(iso_str: str | None) -> str | None:
     except ValueError:
         return iso_str
     return to_kst(dt).strftime("%Y-%m-%d %H:%M")
+
+
+# ── 전입 승인 권한 (소속본부 · 계급 체계별 승인권자) ──────────────────────
+# 최고지휘부(hq) 직책 공식 표기 — 국방부·대통령실 계통은 정식 명칭으로 판정한다.
+HQ_POSITION_NAMES = {"참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자"}
+# DB 동기화 전 데이터(짧은 표기) 하위 호환
+HQ_POSITION_ALIASES = {"총장", "차관", "장관", "총리", "국통"}
+LOGISTICS_POSITION_NAMES = {"군수"}
+
+# 단장/사단장급 — 사단·군사경찰단 최상위 지휘부 판정 직책
+TOP_COMMANDER_POSITION_NAMES = {"군사경찰단장", "부단장", "사단장", "부사단장", "참모장"}
+# 대대 본부 판정 직책
+BATTALION_COMMANDER_POSITION_NAMES = {"대대장", "부대대장"}
+# 중대 본부 판정 직책
+COMPANY_COMMANDER_POSITION_NAMES = {"중대장", "부중대장"}
+
+
+def enlistment_approver_rule(
+    unit_kind: str | None,
+    top_kind: str | None,
+    pos_scope: str | None,
+    pos_name: str | None = None,
+    *,
+    top_name: str | None = None,
+    battalion_name: str | None = None,
+    company_name: str | None = None,
+) -> dict:
+    """전입 신청 1건의 승인권자 판정 규칙.
+
+    반환 키
+      · scope      : "admin" | "top" | "battalion" | "company"
+      · label      : 승인권자 표시 라벨 (예: "총괄(군수)", "군사경찰단장 / 총괄", "제1대대 본부")
+      · reason     : 권한 부족 시 반환할 한국어 사유
+      · admin_only : 총괄(admin)만 승인 가능한지 여부
+
+    규칙
+      1) 군수 직책(logistics) 또는 군수부대(logistics) 전체 → 총괄(admin)만
+      2) 육군본부(headquarters) 또는 최고지휘부 직책(hq) → 총괄(admin)만
+      3) 사단·군사경찰단 직할(division/corps/command/staff/detachment) → 단장·사단장급 또는 총괄(admin)
+      4) 대대(battalion) → 해당 대대장(또는 상위 단장/총괄)
+      5) 중대(company) → 해당 중대장/중대본부(또는 상위 대대장/단장/총괄)
+    """
+    if top_kind == "logistics" or pos_scope == "logistics" or pos_name in LOGISTICS_POSITION_NAMES:
+        label = "총괄(군수)"
+        return {
+            "scope": "admin",
+            "label": label,
+            "reason": f"이 전입 신청은 {label}만 승인·반려할 수 있습니다.",
+            "admin_only": True,
+        }
+    if (
+        top_kind == "headquarters"
+        or pos_scope == "hq"
+        or pos_name in HQ_POSITION_NAMES
+        or pos_name in HQ_POSITION_ALIASES
+    ):
+        label = "총괄(육군본부)"
+        return {
+            "scope": "admin",
+            "label": label,
+            "reason": f"이 전입 신청은 {label}만 승인·반려할 수 있습니다.",
+            "admin_only": True,
+        }
+    if unit_kind == "company":
+        base = " ".join(x for x in (top_name, battalion_name, company_name) if x) or "중대"
+        label = f"{base} 본부"
+        return {
+            "scope": "company",
+            "label": label,
+            "reason": f"이 전입 신청은 {label} 이상만 승인·반려할 수 있습니다.",
+            "admin_only": False,
+        }
+    if unit_kind == "battalion":
+        base = " ".join(x for x in (top_name, battalion_name) if x) or "대대"
+        label = f"{base} 본부"
+        return {
+            "scope": "battalion",
+            "label": label,
+            "reason": f"이 전입 신청은 {label} 이상만 승인·반려할 수 있습니다.",
+            "admin_only": False,
+        }
+    if unit_kind in ("division", "corps", "command", "staff", "detachment"):
+        commander = f"{top_name}장" if top_name else "단장"
+        label = f"{commander} / 총괄"
+        return {
+            "scope": "top",
+            "label": label,
+            "reason": f"이 전입 신청은 {label}만 승인·반려할 수 있습니다.",
+            "admin_only": False,
+        }
+    # 알 수 없는 부대 종류 — 안전하게 총괄만
+    return {
+        "scope": "admin",
+        "label": "총괄",
+        "reason": "이 전입 신청은 총괄만 승인·반려할 수 있습니다.",
+        "admin_only": True,
+    }
+
+
+def can_approve_enlistment(rule_scope: str, approver: dict) -> bool:
+    """판정 규칙(scope)과 승인자 컨텍스트로 해당 전입 신청의 승인·반려 가능 여부.
+
+    approver 컨텍스트
+      · is_admin             : tier == 'admin'
+      · tier                 : 승인자 계정 티어
+      · position_name        : 승인자 명부 보직명 (없으면 None)
+      · in_target_top        : 승인자 소속 부대가 신청 부대의 최상위 부대 산하인지
+      · in_target_battalion  : 승인자 소속 부대가 신청 대대(산하 포함)인지
+      · in_target_company    : 승인자 소속 부대가 신청 중대인지
+    """
+    if approver.get("is_admin"):
+        return True
+    if rule_scope == "admin":
+        return False
+    if not approver.get("in_target_top"):
+        return False
+    position_name = approver.get("position_name")
+    tier = approver.get("tier")
+    is_top_cmd = position_name in TOP_COMMANDER_POSITION_NAMES
+    in_battalion = bool(approver.get("in_target_battalion"))
+    in_company = bool(approver.get("in_target_company"))
+    is_battalion_cmd = in_battalion and (
+        position_name in BATTALION_COMMANDER_POSITION_NAMES or tier == "battalion_cmd"
+    )
+    if rule_scope == "top":
+        return is_top_cmd
+    if rule_scope == "battalion":
+        return is_top_cmd or is_battalion_cmd
+    if rule_scope == "company":
+        is_company_cmd = in_company and (
+            position_name in COMPANY_COMMANDER_POSITION_NAMES or tier == "company_cmd"
+        )
+        return is_top_cmd or is_battalion_cmd or is_company_cmd
+    return False

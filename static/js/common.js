@@ -638,9 +638,45 @@
     return { selection: selection, refresh: function () { onUnit(); } };
   }
 
+  // ── 전입 승인권자 라벨 계산 (서버 rules.enlistment_approver_rule 과 동일 규칙) ──
+  function enlistmentApproverLabel(meta, sel) {
+    if (!meta || !sel || !sel.top_unit_id) return "";
+    var byId = {};
+    (meta.units || []).forEach(function (u) { byId[u.id] = u; });
+    var top = byId[sel.top_unit_id] || null;
+    var deepest = byId[sel.unit_id] || null;
+    var pos = null;
+    if (sel.position_id) {
+      pos = (meta.positions || []).filter(function (p) { return Number(p.id) === Number(sel.position_id); })[0] || null;
+    }
+    var posScope = pos ? pos.scope : null;
+    var posName = pos ? pos.name : null;
+    if ((top && top.kind === "logistics") || posScope === "logistics" || posName === "군수") return "총괄(군수)";
+    var HQ_POS = ["참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자"];
+    if ((top && top.kind === "headquarters") || posScope === "hq" || HQ_POS.indexOf(posName) >= 0) return "총괄(육군본부)";
+    var chain = [];
+    var cur = deepest, guard = 0;
+    while (cur && guard < 20) { chain.unshift(cur); cur = byId[cur.parent_id]; guard++; }
+    var batStep = chain.filter(function (u) { return ["battalion", "command", "staff", "detachment"].indexOf(u.kind) >= 0; })[0] || null;
+    var compStep = chain.filter(function (u) { return u.kind === "company"; })[0] || null;
+    var uk = deepest ? deepest.kind : null;
+    var topName = top ? top.name : null;
+    if (uk === "company") {
+      return [topName, batStep && batStep.name, compStep && compStep.name].filter(Boolean).join(" ") + " 본부";
+    }
+    if (uk === "battalion") {
+      return [topName, batStep && batStep.name].filter(Boolean).join(" ") + " 본부";
+    }
+    if (["division", "corps", "command", "staff", "detachment"].indexOf(uk) >= 0) {
+      return (topName || "단") + "장 / 총괄";
+    }
+    return "총괄";
+  }
+
   window.AHR = {
     api: api,
     bindUnitHierarchy: bindUnitHierarchy,
+    enlistmentApproverLabel: enlistmentApproverLabel,
     toast: toast,
     esc: esc,
     fmtKST: fmtKST,

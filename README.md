@@ -19,7 +19,7 @@
 | **인원** | 초기 시드 = **총관리자 玄雪(중령 · 군사경찰단장) 1명뿐** — 나머지는 **자체 회원가입(/register)** → 전입 승인으로 편입 (처음부터 다 있지 않음) |
 | **가입·로그인** | **자체 회원가입**(`/register` · `POST /api/auth/register`: 아이디·표시 이름·비밀번호·희망 부대 → **이병·member 계정 + 전입 신청 자동 등록**, 비밀번호 PBKDF2-HMAC-SHA256 해시) + **자체 로그인**(`POST /api/auth/login`) + **Discord OAuth2** 병행 (+ `DEMO_MODE=false` 기본(운영) · `DEMO_MODE=true` 시에만 개발용 초기 시드 총관리자 1버튼) |
 | **권한** | **5단계 RBAC**: `member` · `hr` · `company_cmd` · `battalion_cmd` · `admin` — **모든 API에서 서버단 강제 검증** |
-| **전입 워크플로우** | `POST /api/hq/enlistments` (단원 신청) → `POST /api/hq/enlistments/{id}/approve\|reject` (**중대장 이상**) → 승인 시 해당 부대·보직·계급으로 **명부 자동 편입 + 감사 로그** |
+| **전입 워크플로우** | `POST /api/hq/enlistments` (단원 신청) → `POST /api/hq/enlistments/{id}/approve\|reject` (**소속 본부 승인권자**: 중대=해당 중대본부, 대대=해당 대대본부, 사단·군사경찰단 직할=단장·사단장급, 군수부대·육군본부·최고지휘부=총괄) → 승인 시 해당 부대·보직·계급으로 **명부 자동 편입 + 감사 로그** |
 | **모션·사운드** | 승인 도장(스탬프) 쾅 오버레이 · 반려 쉐이크 · 카드 스태거 · 숫자 카운트업 · 결산 타이머 펄스 · 토스트 · Web Audio 효과음 + 상단 음소거 토글 |
 | **규칙** | 포인트 **일일 200P 한도** 서버 검증 · 진급 **기간당 2단계** 제한 · 행정결산 목 22:00(1차) / 일 22:00(2차) KST |
 
@@ -221,7 +221,7 @@ Render 무료 인스턴스는 15분 idle 후 슬립(spin-down)되며 로컬 디�
 | POST | `/api/hq/promotions/{id}/recommend` | `promotion.review` | 인사과 검토·추천 |
 | POST | `/api/hq/promotions/{id}/approve` · `/reject` | `promotion.approve` | 대대장 최종 승인/반려 |
 | GET / POST | `/api/hq/enlistments` | 로그인 / `enlistment.apply` | 전입 신청 목록 / 신청 |
-| POST | `/api/hq/enlistments/{id}/approve` · `/reject` | `enlistment.review` | 전입 승인/반려 (**승인 시 명부 자동 편입 + 감사 로그**) |
+| POST | `/api/hq/enlistments/{id}/approve` · `/reject` | `enlistment.review` | 전입 승인/반려 — 소속 본부별 승인 권한 검사(403 `APPROVER_SCOPE_MISMATCH`) (**승인 시 명부 자동 편입 + 감사 로그**) |
 | GET / POST | `/api/hq/leaves` | 로그인 / `leave.apply` | 휴가·전출 목록 / 신청 |
 | POST | `/api/hq/leaves/{id}/approve` · `/reject` | `leave.approve` (+ 전출은 `transfer.approve`) | 휴가/전출 승인·반려 |
 | GET / POST | `/api/hq/recommendations` | `recommendation.view` / `.create` | 상벌 추천 |

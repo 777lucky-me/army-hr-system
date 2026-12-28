@@ -454,13 +454,16 @@ def main() -> int:
         need_pos = {"사단장", "부사단장", "참모장", "주임원사", "군사경찰단장", "부단장", "대대장", "부대대장", "대대 주임원사",
                     "중대장", "부중대장", "행보관", "인사과장", "인사담당관", "교관", "수사관",
                     "작전장교", "특수임무대장", "특수임무요원", "군사경찰", "일반병",
-                    "군수", "참모차장", "총장", "차관", "장관", "총리", "국통", "무직책"}
+                    "군수", "참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자", "무직책"}
         check("positions: 공식 보직 21종 + 직책 8종 = 29종 모두 포함", positions["total"] == 29 and need_pos <= set(pos_names), f"missing={need_pos - set(pos_names)}")
         check("positions: 소대장·부소대장·분대장 등 소대급 보직 제외", not ({"소대장", "부소대장", "분대장"} & set(pos_names)) and not any(p["scope"] == "platoon" for p in positions["items"]))
         check("positions: 무직책 scope=any (전 부대 공통) · 군수 scope=logistics · 최고지휘 6종 scope=hq",
               [p["scope"] for p in positions["items"] if p["name"] == "무직책"] == ["any"]
               and [p["scope"] for p in positions["items"] if p["name"] == "군수"] == ["logistics"]
-              and all(p["scope"] == "hq" for p in positions["items"] if p["name"] in ("참모차장", "총장", "차관", "장관", "총리", "국통")))
+              and all(p["scope"] == "hq" for p in positions["items"] if p["name"] in ("참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자")))
+        check("positions: 최고지휘부 6종 공식 표기(참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자) · 구 짧은 표기 없음",
+              not ({"총장", "차관", "장관", "총리", "국통"} & set(pos_names))
+              and all(n in pos_names for n in ("참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자")))
         check("positions: 충원 1 · 공석 28", (positions["summary"]["filled"], positions["summary"]["vacant"]) == (1, 28), str(positions["summary"]))
         p_mp = [p for p in positions["items"] if p["name"] == "군사경찰단장"][0]
         check("positions: 군사경찰단장 보유자 玄雪 (중령)", p_mp["filled"] and p_mp["holders"][0]["display_name"] == "玄雪 (j.fxz)" and p_mp["holders"][0]["rank"] == "중령", json.dumps(p_mp, ensure_ascii=False)[:300])
@@ -757,12 +760,12 @@ def main() -> int:
         # 최고지휘부(육군본부) · 군수부대 · 무직책 신청 검증 (후 반려로 대기 0 유지)
         r = ad.post(base + "/api/hq/enlistments", json={"applicant_name": "최고지휘검증", "desired_unit_id": 2, "desired_position_id": 31}, timeout=10)
         d4 = r.json().get("enlistment") or {}
-        check("계층형: 육군본부 → 국통(hq) 배치 보직 → 200 (하위 대대 없음)",
+        check("계층형: 육군본부 → 국군통수권자(hq) 배치 보직 → 200 (하위 대대 없음)",
               r.status_code == 200 and d4.get("desired_top_unit_name") == "육군본부" and d4.get("desired_unit_path") == "육군본부"
-              and d4.get("desired_position_name") == "국통" and d4.get("desired_battalion") is None, r.text[:300])
+              and d4.get("desired_position_name") == "국군통수권자" and d4.get("desired_battalion") is None, r.text[:300])
         if d4.get("id"):
             rr = ad.post(base + f"/api/hq/enlistments/{d4['id']}/reject", json={"note": "계층 검증 후 반려"}, timeout=10)
-            check("계층형: 육군본부 국통 신청 반려 → 200", rr.status_code == 200)
+            check("계층형: 육군본부 국군통수권자 신청 반려 → 200", rr.status_code == 200)
         r = ad.post(base + "/api/hq/enlistments", json={"applicant_name": "군수검증", "desired_unit_id": 30, "desired_position_id": 25, "battalion": "군수부대 본부"}, timeout=10)
         d5 = r.json().get("enlistment") or {}
         check("계층형: 군수부대 → 군수부대 본부 → 군수(logistics) 배치 보직 → 200",
@@ -838,6 +841,14 @@ def main() -> int:
         r = ad.put(base + "/api/hq/role_mappings", json={"tier": "member", "role_ids": ["123456"]}, timeout=10)
         check("role_mappings: member 티어 매핑 불가 → 400 INVALID_TIER", r.status_code == 400 and err_code(r)[0] == "INVALID_TIER")
 
+        # 소속본부별 승인 권한 준비: 총괄(admin)이 중대장(cc1 · 1중대)과 대대장(bc1 · 제1대대)의 전입을 먼저 승인해 소속·보직 확정
+        r = ad.post(base + f"/api/hq/enlistments/{cc_enl}/approve", json={"note": "1중대장 배치"}, timeout=10)
+        check("enlistments(준비): 총괄 승인(이중대 → 1중대 · 중대장) → 200 · active",
+              r.status_code == 200 and r.json()["member"]["unit"]["slug"] == "mp_1bn_1co" and r.json()["member"]["position"]["name"] == "중대장" and r.json()["member"]["status"] == "active", r.text[:200])
+        r = ad.post(base + f"/api/hq/enlistments/{bc_enl}/approve", json={"note": "1대대장 배치"}, timeout=10)
+        check("enlistments(준비): 총괄 승인(최대대 → 제1대대 · 대대장) → 200 · active",
+              r.status_code == 200 and r.json()["member"]["unit"]["slug"] == "mp_1bn" and r.json()["member"]["position"]["name"] == "대대장" and r.json()["member"]["status"] == "active", r.text[:200])
+
         # ══════════════════════════════════════════════════════════
         print("\n[4] company_cmd(중대장 · 이중대) — 전입 승인 → 정식 편입 · 휴가 승인 · 중대원 보직 변경 · 상벌 추천")
         cc = login_discord_user(base, "cc1")
@@ -850,9 +861,15 @@ def main() -> int:
 
         el = cc.get(base + "/api/hq/enlistments", timeout=10).json()
         pending_items = [x for x in el["items"] if x["status"] == "pending"]
-        check("enlistments: 중대장 목록 → 대기 5건 · can_review=true (계층 정보 포함)",
-              len(pending_items) == 5 and el["total"] >= 5 and el["can_review"] is True
+        by_enl = {x["id"]: x for x in el["items"]}
+        check("enlistments: 중대장 목록 → 대기 3건 · can_review=true (계층 정보 + 승인권자 라벨)",
+              len(pending_items) == 3 and el["total"] >= 5 and el["can_review"] is True
               and any(x.get("desired_top_unit_name") == "군사경찰단" and x.get("desired_battalion") == "제1대대" and x.get("desired_company") == "1중대" for x in pending_items), str(el["total"]))
+        check("enlistments: 항목별 승인권자·can_review — 1중대 신청 true · 2중대/인사과 false",
+              by_enl[soldier1_enl]["can_review"] is True and by_enl[soldier1_enl]["approver_label"] == "군사경찰단 제1대대 1중대 본부"
+              and by_enl[soldier2_enl]["can_review"] is False and "2중대 본부" in by_enl[soldier2_enl]["approver_label"]
+              and by_enl[hr_enl]["can_review"] is False and by_enl[hr_enl]["approver_label"] == "군사경찰단장 / 총괄",
+              json.dumps({k: (by_enl[k]["approver_label"], by_enl[k]["can_review"]) for k in (soldier1_enl, soldier2_enl, hr_enl)}, ensure_ascii=False))
 
         # 전입 승인: 김군경 → 군사경찰단 · 제1대대 · 1중대 · 군사경찰 · 이병 · 정식 편입(active)
         r = cc.post(base + f"/api/hq/enlistments/{soldier1_enl}/approve", json={"note": "1중대 배치"}, timeout=10)
@@ -869,15 +886,25 @@ def main() -> int:
         check("enlistments: 이미 승인된 신청 재승인 → 409 INVALID_STATE", r.status_code == 409 and err_code(r)[0] == "INVALID_STATE")
         check("enlistments: 없는 신청 승인 → 404", cc.post(base + "/api/hq/enlistments/999/approve", json={}, timeout=10).status_code == 404)
 
-        # 전입 반려: 박일병
+        # 전입 반려/승인 권한 범위: 1중대장은 다른 중대(2중대)·참모부(인사과) 신청을 처리할 수 없다
+        r = cc.post(base + f"/api/hq/enlistments/{soldier2_enl}/approve", json={}, timeout=10)
+        c, dd = err_code(r)
+        check("enlistments: 1중대장이 2중대 신청 승인 → 403 APPROVER_SCOPE_MISMATCH (2중대 본부)",
+              r.status_code == 403 and c == "APPROVER_SCOPE_MISMATCH" and "2중대 본부" in (dd.get("error") or {}).get("message", ""), json.dumps(dd, ensure_ascii=False)[:240])
         r = cc.post(base + f"/api/hq/enlistments/{soldier2_enl}/reject", json={"note": "2중대 정원 마감"}, timeout=10)
-        check("enlistments: 중대장 반려(박일병) → 200 rejected", r.status_code == 200 and r.json()["enlistment"]["status"] == "rejected")
+        c, dd = err_code(r)
+        check("enlistments: 1중대장이 2중대 신청 반려 → 403 APPROVER_SCOPE_MISMATCH",
+              r.status_code == 403 and c == "APPROVER_SCOPE_MISMATCH", r.text[:200])
         m2row = cc.get(base + f"/api/hq/members/{soldier2_member_id}", timeout=10).json()["member"]
-        check("enlistments: 반려된 인원은 전입 대기 유지 (부대/보직 없음)", m2row["status"] == "pending" and m2row["unit"] is None)
+        check("enlistments: 범위 밖 반려 시도 후에도 박일병 전입 대기 유지", m2row["status"] == "pending" and m2row["unit"] is None)
 
-        # 인사과 담당(정인사)의 전입도 중대장이 승인
+        # 인사과 담당(정인사) — 참모부(staff)는 군사경찰단장 / 총괄만 승인 가능
         r = cc.post(base + f"/api/hq/enlistments/{hr_enl}/approve", json={"note": "인사과 배치"}, timeout=10)
-        check("enlistments: 중대장 승인(정인사 → 인사과 · 인사과장) → 200", r.status_code == 200 and r.json()["member"]["unit"]["slug"] == "mp_hr" and r.json()["member"]["position"]["name"] == "인사과장" and r.json()["member"]["status"] == "active")
+        c, dd = err_code(r)
+        check("enlistments: 1중대장이 인사과(참모부) 신청 승인 → 403 APPROVER_SCOPE_MISMATCH (군사경찰단장 / 총괄)",
+              r.status_code == 403 and c == "APPROVER_SCOPE_MISMATCH" and (dd.get("error") or {}).get("required_approver") == "군사경찰단장 / 총괄", json.dumps(dd, ensure_ascii=False)[:240])
+        r = ad.post(base + f"/api/hq/enlistments/{hr_enl}/approve", json={"note": "인사과 배치"}, timeout=10)
+        check("enlistments: 총괄(admin) 승인(정인사 → 인사과 · 인사과장) → 200", r.status_code == 200 and r.json()["member"]["unit"]["slug"] == "mp_hr" and r.json()["member"]["position"]["name"] == "인사과장" and r.json()["member"]["status"] == "active", r.text[:200])
 
         # 정식 편입된 김군경 이제 신청 가능: 휴가 · 진급
         r = member.post(base + "/api/hq/leaves", json={"type": "휴가", "start_date": "2026-12-29", "end_date": "2026-12-30", "reason": "개인 사정"}, timeout=10)
@@ -981,18 +1008,21 @@ def main() -> int:
         check("company_cmd: 감사/접속/사용자/역할 매핑 → 403", all(cc.get(base + p, timeout=10).status_code == 403 for p in ["/api/hq/audit_logs", "/api/hq/login_logs", "/api/hq/users", "/api/hq/role_mappings"]))
 
         # ══════════════════════════════════════════════════════════
-        print("\n[5] battalion_cmd(대대장 · 최대대) — 전입 승인 · 진급 최종 승인 · 전출 · 중대장 임명 · 제명 · 공지 게시")
+        print("\n[5] battalion_cmd(대대장 · 최대대) — 산하 중대 전입 반려 · 진급 최종 승인 · 전출 · 중대장 임명 · 제명 · 공지 게시")
         bc = login_discord_user(base, "bc1")
         bc_me2 = bc.get(base + "/auth/me", timeout=10).json()["user"]
         check("battalion_cmd: 로컬 로그인 → 권한 목록 확인 (중대장 전체 + 전출·진급승인·제명·공지게시·상벌심의)",
               {"transfer.approve", "promotion.approve", "ban.manage", "recommendation.review", "notice.manage", "enlistment.review", "leave.approve", "member.position.edit"} <= set(bc_me2["permissions"])
               and not ({"points.grant", "member.edit", "role.manage", "audit.view", "loginlog.view", "users.view"} & set(bc_me2["permissions"])), str(bc_me2["permissions"]))
 
-        # 남은 전입 2건(이중대 · 최대대) 대대장 승인
-        r = bc.post(base + f"/api/hq/enlistments/{cc_enl}/approve", json={"note": "1중대장 배치"}, timeout=10)
-        check("enlistments: 대대장 승인(이중대 → 1중대 · 중대장) → 200 · active", r.status_code == 200 and r.json()["member"]["unit"]["slug"] == "mp_1bn_1co" and r.json()["member"]["position"]["name"] == "중대장" and r.json()["member"]["status"] == "active")
-        r = bc.post(base + f"/api/hq/enlistments/{bc_enl}/approve", json={"note": "1대대장 배치"}, timeout=10)
-        check("enlistments: 대대장 승인(최대대 → 제1대대 · 대대장) → 200 · active", r.status_code == 200 and r.json()["member"]["unit"]["slug"] == "mp_1bn" and r.json()["member"]["position"]["name"] == "대대장")
+        # 박일병(2중대) 전입 반려 — 1대대장은 산하 중대(1중대·2중대)를 승인·반려할 수 있다
+        r = bc.post(base + f"/api/hq/enlistments/{soldier2_enl}/reject", json={"note": "2중대 정원 마감"}, timeout=10)
+        check("enlistments: 대대장 반려(박일병 · 2중대) → 200 rejected", r.status_code == 200 and r.json()["enlistment"]["status"] == "rejected", r.text[:200])
+        m2row = bc.get(base + f"/api/hq/members/{soldier2_member_id}", timeout=10).json()["member"]
+        check("enlistments: 반려된 인원은 전입 대기 유지 (부대/보직 없음)", m2row["status"] == "pending" and m2row["unit"] is None)
+        m2_enl_row = [x for x in bc.get(base + "/api/hq/enlistments", timeout=10).json()["items"] if x["id"] == soldier2_enl][0]
+        check("enlistments: 반려 기록에 승인권자 라벨(군사경찰단 제1대대 2중대 본부) 포함",
+              m2_enl_row["approver_label"] == "군사경찰단 제1대대 2중대 본부" and m2_enl_row["can_review"] is False, json.dumps(m2_enl_row, ensure_ascii=False)[:240])
         el = bc.get(base + "/api/hq/enlistments", timeout=10).json()
         check("enlistments: 처리 후 대기 0건 (승인 4 · 반려 1 · 계층검증 반려 2)", all(x["status"] != "pending" for x in el["items"]) and sum(1 for x in el["items"] if x["status"] == "approved") >= 4, str(el["total"]))
 
@@ -1879,6 +1909,161 @@ def main() -> int:
                 try: p4.kill()
                 except Exception: pass
             lf4.close()
+
+        # ══════════════════════════════════════════════════════════
+        print("\n[10-B] 소속본부별 전입 승인 권한 매트릭스 — 중대/대대/단본부/군수/육군본부(최고지휘부)")
+        p6, base6, lf6, lp6 = start_aux_server(tmpdir, "aux_scope", {
+            "ADMIN_PASSWORD": DM_ADMIN_PW,
+            "DISCORD_CLIENT_ID": "test-client-id",
+            "DISCORD_CLIENT_SECRET": "test-client-secret",
+            "DISCORD_API_BASE": oauth_api,
+        })
+        try:
+            check("보조 서버④(소속본부 승인 권한) 기동", wait_ready(base6, p6),
+                  lp6.read_text(encoding="utf-8")[-400:] if lp6.exists() else "")
+            sc_admin = login_local(base6, "ggcro101", DM_ADMIN_PW)
+
+            def sc_register(login_id, name, unit_id, position_id):
+                sess, rr = register(base6, login_id, name, "pass1234", unit_id, position_id)
+                jj = rr.json() if rr.status_code == 200 else {}
+                return sess, jj.get("member_id"), jj.get("enlistment_id"), rr.status_code
+
+            # 승인권자 계정 6명: 1중대장 · 2중대장 · 1대대장 · 2대대장 · 군사경찰단장 · 제3보병사단장
+            s_1co, m_1co, e_1co, st_1co = sc_register("scope1co", "한일중", 10, 9)
+            s_2co, m_2co, e_2co, st_2co = sc_register("scope2co", "두이중", 13, 9)
+            s_1bn, m_1bn, e_1bn, st_1bn = sc_register("scope1bn", "최일대", 9, 7)
+            s_2bn, m_2bn, e_2bn, st_2bn = sc_register("scope2bn", "박이대", 16, 7)
+            s_mp, m_mp, e_mp, st_mp = sc_register("scopemp", "강단장", 6, 5)
+            s_3d, m_3d, e_3d, st_3d = sc_register("scope3div", "윤사단", 4, 1)
+            check("매트릭스 준비: 승인권자 6명 가입(1중대장·2중대장·1대대장·2대대장·군사경찰단장·제3보병사단장) → 200",
+                  all(st == 200 for st in (st_1co, st_2co, st_1bn, st_2bn, st_mp, st_3d))
+                  and all(x for x in (m_1co, m_2co, m_1bn, m_2bn, m_mp, m_3d)),
+                  str((st_1co, st_2co, st_1bn, st_2bn, st_mp, st_3d)))
+            for nm, eid in [("1중대장", e_1co), ("2중대장", e_2co), ("1대대장", e_1bn), ("2대대장", e_2bn), ("군사경찰단장", e_mp), ("제3보병사단장", e_3d)]:
+                rr = sc_admin.post(base6 + f"/api/hq/enlistments/{eid}/approve", json={"note": nm + " 배치"}, timeout=10)
+                check(f"매트릭스 준비: 총괄 승인({nm}) → 200", rr.status_code == 200, rr.text[:200])
+            us6 = sc_admin.get(base6 + "/api/hq/users", timeout=10).json()
+            uid_by6 = {u["username"]: u["id"] for u in us6["items"]}
+            for uname, tier in [("scope1co", "company_cmd"), ("scope2co", "company_cmd"),
+                                ("scope1bn", "battalion_cmd"), ("scope2bn", "battalion_cmd"),
+                                ("scopemp", "battalion_cmd"), ("scope3div", "battalion_cmd")]:
+                rr = sc_admin.patch(base6 + f"/api/hq/users/{uid_by6[uname]}/tier", json={"tier": tier}, timeout=10)
+                check(f"매트릭스 준비: {uname} → {tier} → 200", rr.status_code == 200, rr.text[:200])
+
+            # 신청자 10명 (각자 대기 전입 1건)
+            _, _, a_2co, _ = sc_register("app2co", "공이중", 13, 20)        # 2중대
+            _, _, a_2co2, _ = sc_register("app2co2", "육이중", 13, 20)      # 2중대 (상위 대대장 테스트)
+            _, _, a_1co, _ = sc_register("app1co", "칠일중", 10, 20)        # 1중대
+            _, _, a_1bn, _ = sc_register("app1bn", "팔일대", 9, 22)         # 제1대대 본부
+            _, _, a_logu, _ = sc_register("applogu", "구군수", 32, 21)      # 군수부대 1중대
+            _, _, a_logp, _ = sc_register("applogp", "군수직", 10, 25)      # 군사경찰단 1중대 · 군수 직책
+            _, _, a_hq, _ = sc_register("apphq", "수권신청", 2, 31)           # 육군본부 · 국군통수권자
+            _, _, a_mphq, _ = sc_register("appmphq", "단본부", 6, 6)        # 군사경찰단 본부 · 부단장
+            _, _, a_3dhq, _ = sc_register("app3dhq", "사단본", 4, 2)        # 제3보병사단 본부 · 부사단장
+            check("매트릭스 준비: 신청자 9명 전입 신청 → 200",
+                  all(x for x in (a_2co, a_2co2, a_1co, a_1bn, a_logu, a_logp, a_hq, a_mphq, a_3dhq)),
+                  str((a_2co, a_2co2, a_1co, a_1bn, a_logu, a_logp, a_hq, a_mphq, a_3dhq)))
+
+            # 목록 응답의 승인권자 라벨 · 항목별 can_review
+            el_1co = s_1co.get(base6 + "/api/hq/enlistments", timeout=10).json()
+            rows_1co = {x["id"]: x for x in el_1co["items"]}
+            check("매트릭스 라벨: 2중대='군사경찰단 제1대대 2중대 본부' · 1대대='군사경찰단 제1대대 본부' · 군수부대='총괄(군수)'",
+                  rows_1co[a_2co]["approver_label"] == "군사경찰단 제1대대 2중대 본부"
+                  and rows_1co[a_1bn]["approver_label"] == "군사경찰단 제1대대 본부"
+                  and rows_1co[a_logu]["approver_label"] == "총괄(군수)"
+                  and rows_1co[a_logp]["approver_label"] == "총괄(군수)",
+                  json.dumps({k: rows_1co[k]["approver_label"] for k in (a_2co, a_1bn, a_logu, a_logp)}, ensure_ascii=False))
+            check("매트릭스 라벨: 육군본부 국군통수권자='총괄(육군본부)' · 군사경찰단 본부='군사경찰단장 / 총괄' · 3사단 본부='제3보병사단장 / 총괄'",
+                  rows_1co[a_hq]["approver_label"] == "총괄(육군본부)"
+                  and rows_1co[a_mphq]["approver_label"] == "군사경찰단장 / 총괄"
+                  and rows_1co[a_3dhq]["approver_label"] == "제3보병사단장 / 총괄",
+                  json.dumps({k: rows_1co[k]["approver_label"] for k in (a_hq, a_mphq, a_3dhq)}, ensure_ascii=False))
+            check("매트릭스 can_review(1중대장): 1중대 신청만 true · 2중대/1대대/군수/육군본부/단본부 모두 false",
+                  rows_1co[a_1co]["can_review"] is True
+                  and all(rows_1co[k]["can_review"] is False for k in (a_2co, a_2co2, a_1bn, a_logu, a_logp, a_hq, a_mphq, a_3dhq)),
+                  json.dumps({k: rows_1co[k]["can_review"] for k in (a_1co, a_2co, a_1bn, a_logu, a_hq, a_mphq)}, ensure_ascii=False))
+            el_1bn = s_1bn.get(base6 + "/api/hq/enlistments", timeout=10).json()
+            rows_1bn = {x["id"]: x for x in el_1bn["items"]}
+            check("매트릭스 can_review(1대대장): 1대대·1중대·2중대 true · 2대대/군수/육군본부/단본부/3사단 false",
+                  rows_1bn[a_1bn]["can_review"] is True and rows_1bn[a_1co]["can_review"] is True and rows_1bn[a_2co]["can_review"] is True
+                  and all(rows_1bn[k]["can_review"] is False for k in (a_logu, a_logp, a_hq, a_mphq, a_3dhq)),
+                  json.dumps({k: rows_1bn[k]["can_review"] for k in (a_1bn, a_1co, a_2co, a_logu, a_hq)}, ensure_ascii=False))
+            el_mp = s_mp.get(base6 + "/api/hq/enlistments", timeout=10).json()
+            rows_mp = {x["id"]: x for x in el_mp["items"]}
+            check("매트릭스 can_review(군사경찰단장): 산하 1대대·1중대·2중대·단본부 true · 군수/육군본부/3사단 false",
+                  all(rows_mp[k]["can_review"] is True for k in (a_2co, a_1co, a_1bn, a_mphq))
+                  and all(rows_mp[k]["can_review"] is False for k in (a_logu, a_logp, a_hq, a_3dhq)),
+                  json.dumps({k: rows_mp[k]["can_review"] for k in (a_1bn, a_mphq, a_logu, a_hq, a_3dhq)}, ensure_ascii=False))
+            el_ad = sc_admin.get(base6 + "/api/hq/enlistments", timeout=10).json()
+            check("매트릭스 can_review(총괄 admin): 대기 전입 전부 true",
+                  all(x["can_review"] is True for x in el_ad["items"] if x["status"] == "pending")
+                  and len([x for x in el_ad["items"] if x["status"] == "pending"]) == 9,
+                  str(len([x for x in el_ad["items"] if x["status"] == "pending"])))
+
+            def sc_deny(label, sess, eid, must_in_msg=None):
+                rr = sess.post(base6 + f"/api/hq/enlistments/{eid}/approve", json={}, timeout=10)
+                c, dd = err_code(rr)
+                err = (dd or {}).get("error") or {}
+                ok = rr.status_code == 403 and c == "APPROVER_SCOPE_MISMATCH"
+                if must_in_msg:
+                    ok = ok and (must_in_msg in err.get("message", "") or must_in_msg in err.get("required_approver", ""))
+                check(label, ok, json.dumps(dd, ensure_ascii=False)[:260])
+
+            def sc_ok(label, sess, eid, note=""):
+                rr = sess.post(base6 + f"/api/hq/enlistments/{eid}/approve", json={"note": note}, timeout=10)
+                check(label, rr.status_code == 200 and (rr.json().get("enlistment") or {}).get("status") == "approved", rr.text[:240])
+
+            # ① 2중대 신청 — 1중대장 403 / 2중대장 200
+            sc_deny("① 2중대 신청을 1중대장이 승인 → 403 APPROVER_SCOPE_MISMATCH (2중대 본부)", s_1co, a_2co, "2중대 본부")
+            r = s_1co.post(base6 + f"/api/hq/enlistments/{a_2co}/reject", json={}, timeout=10)
+            check("① 2중대 신청을 1중대장이 반려 → 403 APPROVER_SCOPE_MISMATCH", r.status_code == 403 and err_code(r)[0] == "APPROVER_SCOPE_MISMATCH", r.text[:200])
+            sc_deny("① 2중대 신청을 2대대장(다른 대대)이 승인 → 403", s_2bn, a_2co, "2중대 본부")
+            sc_ok("① 2중대 신청을 2중대장이 승인 → 200", s_2co, a_2co, "2중대 배치")
+            sc_ok("① 2중대 신청을 1대대장(상위 대대장)이 승인 → 200", s_1bn, a_2co2, "1대대 승인")
+            # ② 1중대 신청 — 2중대장 403 / 1중대장 200
+            sc_deny("② 1중대 신청을 2중대장이 승인 → 403 APPROVER_SCOPE_MISMATCH (1중대 본부)", s_2co, a_1co, "1중대 본부")
+            sc_ok("② 1중대 신청을 1중대장이 승인 → 200", s_1co, a_1co, "1중대 배치")
+            # ③ 제1대대 본부 신청 — 중대장·다른 대대장 403 / 1대대장 200
+            sc_deny("③ 1대대 본부 신청을 1중대장이 승인 → 403", s_1co, a_1bn, "제1대대 본부")
+            sc_deny("③ 1대대 본부 신청을 2중대장이 승인 → 403", s_2co, a_1bn, "제1대대 본부")
+            sc_deny("③ 1대대 본부 신청을 2대대장(다른 대대)이 승인 → 403", s_2bn, a_1bn, "제1대대 본부")
+            sc_ok("③ 1대대 본부 신청을 1대대장이 승인 → 200", s_1bn, a_1bn, "1대대 본부 배치")
+            # ④ 군수부대 / 군수 직책 — 대대장 403 / 총괄(admin) 200
+            sc_deny("④ 군수부대(군수부대 1중대) 신청을 1대대장이 승인 → 403 (총괄(군수))", s_1bn, a_logu, "총괄(군수)")
+            sc_deny("④ 군수부대 신청을 1중대장이 승인 → 403", s_1co, a_logu, "총괄(군수)")
+            sc_ok("④ 군수부대 신청을 총괄(admin)이 승인 → 200", sc_admin, a_logu, "군수부대 배치")
+            sc_deny("④ 군수 직책(군사경찰단 1중대 · 군수) 신청을 1대대장이 승인 → 403 (총괄(군수))", s_1bn, a_logp, "총괄(군수)")
+            sc_ok("④ 군수 직책 신청을 총괄(admin)이 승인 → 200", sc_admin, a_logp, "군수 직책 배치")
+            # ⑤ 육군본부 · 국군통수권자(hq) — 중대장·대대장 403 / 총괄(admin) 200
+            sc_deny("⑤ 국군통수권자(육군본부) 신청을 1중대장이 승인 → 403 (총괄(육군본부))", s_1co, a_hq, "총괄(육군본부)")
+            sc_deny("⑤ 국군통수권자 신청을 1대대장이 승인 → 403", s_1bn, a_hq, "총괄(육군본부)")
+            sc_ok("⑤ 국군통수권자 신청을 총괄(admin)이 승인 → 200", sc_admin, a_hq, "국군통수권자 배치")
+            # ⑥ 단본부(군사경찰단 본부) — 중대장·대대장·타 사단장 403 / 군사경찰단장 200
+            sc_deny("⑥ 군사경찰단 본부 신청을 1중대장이 승인 → 403 (군사경찰단장 / 총괄)", s_1co, a_mphq, "군사경찰단장 / 총괄")
+            sc_deny("⑥ 군사경찰단 본부 신청을 1대대장이 승인 → 403", s_1bn, a_mphq, "군사경찰단장 / 총괄")
+            sc_deny("⑥ 군사경찰단 본부 신청을 제3보병사단장(다른 최상위 부대)이 승인 → 403", s_3d, a_mphq, "군사경찰단장 / 총괄")
+            sc_ok("⑥ 군사경찰단 본부 신청을 군사경찰단장이 승인 → 200", s_mp, a_mphq, "단 본부 배치")
+            # ⑦ 제3보병사단 본부 — 군사경찰단장(다른 최상위 부대) 403 / 제3보병사단장 200
+            sc_deny("⑦ 제3보병사단 본부 신청을 1대대장이 승인 → 403 (제3보병사단장 / 총괄)", s_1bn, a_3dhq, "제3보병사단장 / 총괄")
+            sc_deny("⑦ 제3보병사단 본부 신청을 군사경찰단장(다른 최상위 부대)이 승인 → 403", s_mp, a_3dhq, "제3보병사단장 / 총괄")
+            sc_ok("⑦ 제3보병사단 본부 신청을 제3보병사단장이 승인 → 200", s_3d, a_3dhq, "사단 본부 배치")
+
+            # 승인 후 명부 반영 확인 (2중대 · 1대대 · 국군통수권자)
+            aft = sc_admin.get(base6 + "/api/hq/members", timeout=10).json()
+            m_aft = {m["id"]: m for m in aft["items"]}
+            check("매트릭스 결과 반영: 2중대원 → mp_1bn_2co · 군사경찰 · active",
+                  (m_aft[[m["id"] for m in aft["items"] if m["display_name"] == "공이중"][0]]["unit"] or {}).get("slug") == "mp_1bn_2co",
+                  json.dumps([m for m in aft["items"] if m["display_name"] == "공이중"][:1], ensure_ascii=False)[:260])
+            check("매트릭스 결과 반영: 국군통수권자 → army_hq · 국군통수권자",
+                  any(m["display_name"] == "수권신청" and (m["unit"] or {}).get("slug") == "army_hq" and (m["position"] or {}).get("name") == "국군통수권자" for m in aft["items"]),
+                  json.dumps([m for m in aft["items"] if m["display_name"] == "수권신청"][:1], ensure_ascii=False)[:260])
+        finally:
+            try:
+                p6.send_signal(signal.SIGTERM); p6.wait(timeout=8)
+            except Exception:
+                try: p6.kill()
+                except Exception: pass
+            lf6.close()
 
         # ══════════════════════════════════════════════════════════
         if PG_MODE:

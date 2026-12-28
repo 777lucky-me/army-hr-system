@@ -830,7 +830,10 @@ def reject_promotion(promo_id: int, body: ReviewBody, request: Request, user: di
 
 
 # ════════════════════════════════════════════════════════════════════════
-# 전입 (신청 → 중대장 이상 승인 → 명부 자동 편입)
+# 전입 (신청 → 소속본부 승인권자 승인·반려 → 명부 자동 편입)
+#   · 중대: 해당 중대본부(또는 상위 대대장·단장) · 대대: 해당 대대본부(또는 상위 단장)
+#   · 사단·군사경찰단 직할(본부·참모부·특수임무대): 단장·사단장급 또는 총괄
+#   · 군수부대·군수 직책·육군본부·최고지휘부(hq): 총괄(admin)만
 # ════════════════════════════════════════════════════════════════════════
 def _enlistment_dict(r) -> dict:
     d = dict(r)
@@ -846,10 +849,75 @@ def _row_get(r, key, default=None):
         return default
 
 
+def _enlistment_approver_info(conn, unit_id, position_id, path=None, pos=None) -> dict:
+    """전입 신청 대상(부대·보직)에 대한 승인권자 판정 규칙."""
+    if path is None:
+        path = repo.resolve_enlist_path(conn, unit_id)
+    if pos is None and position_id is not None:
+        pos = conn.execute("SELECT id, name, scope FROM positions WHERE id=?", (position_id,)).fetchone()
+    return rules.enlistment_approver_rule(
+        unit_kind=path["unit"]["kind"] if path else None,
+        top_kind=path["top"]["kind"] if path else None,
+        pos_scope=pos["scope"] if pos is not None else None,
+        pos_name=pos["name"] if pos is not None else None,
+        top_name=path["top_name"] if path else None,
+        battalion_name=path["battalion_name"] if path else None,
+        company_name=path["company_name"] if path else None,
+    )
+
+
+def _approver_context(conn, user: dict) -> dict | None:
+    """로그인 사용자의 전입 승인 권한 판정 컨텍스트 (enlistment.review 권한 없으면 None)."""
+    if not _can(user, "enlistment.review"):
+        return None
+    tier = user.get("tier")
+    ctx = {
+        "is_admin": tier == "admin",
+        "tier": tier,
+        "member_id": None,
+        "unit_id": None,
+        "unit_chain_ids": set(),
+        "position_name": None,
+    }
+    member = auth.self_member_row(conn, user)
+    if member is not None:
+        ctx["member_id"] = member["id"]
+        if member["unit_id"] is not None:
+            ctx["unit_id"] = member["unit_id"]
+            ctx["unit_chain_ids"] = {u["id"] for u in repo.unit_chain(conn, member["unit_id"])}
+        if member["position_id"]:
+            prow = conn.execute("SELECT name FROM positions WHERE id=?", (member["position_id"],)).fetchone()
+            ctx["position_name"] = prow["name"] if prow is not None else None
+    return ctx
+
+
+def _enlistment_can_approve(ctx: dict | None, rule_scope: str, path: dict | None) -> bool:
+    """해당 승인 컨텍스트가 이 전입 신청을 승인·반려할 수 있는지."""
+    if ctx is None:
+        return False
+    if ctx.get("is_admin"):
+        return True
+    if rule_scope == "admin" or path is None:
+        return False
+    chain = ctx.get("unit_chain_ids") or set()
+    top_id = path["top"]["id"]
+    battalion = path.get("battalion")
+    company = path.get("company")
+    approver = {
+        "is_admin": False,
+        "tier": ctx.get("tier"),
+        "position_name": ctx.get("position_name"),
+        "in_target_top": top_id in chain,
+        "in_target_battalion": battalion is not None and battalion["id"] in chain,
+        "in_target_company": company is not None and company["id"] in chain,
+    }
+    return rules.can_approve_enlistment(rule_scope, approver)
+
+
 def _enlistment_with_names(conn, r) -> dict:
     d = _enlistment_dict(r)
     unit = conn.execute("SELECT id, name FROM units WHERE id=?", (r["desired_unit_id"],)).fetchone() if r["desired_unit_id"] else None
-    pos = conn.execute("SELECT id, name FROM positions WHERE id=?", (r["desired_position_id"],)).fetchone() if r["desired_position_id"] else None
+    pos = conn.execute("SELECT id, name, scope FROM positions WHERE id=?", (r["desired_position_id"],)).fetchone() if r["desired_position_id"] else None
     path = repo.resolve_enlist_path(conn, r["desired_unit_id"])
     d["desired_unit_name"] = unit["name"] if unit else None
     d["desired_position_name"] = pos["name"] if pos else None
@@ -860,6 +928,12 @@ def _enlistment_with_names(conn, r) -> dict:
     d["desired_battalion"] = _row_get(r, "battalion") or (path["battalion_name"] if path else None)
     d["desired_company"] = _row_get(r, "company") or (path["company_name"] if path else None)
     d["desired_unit_path"] = path["path"] if path else (unit["name"] if unit else None)
+    # 승인권자 판정 (소속본부·계급 체계별)
+    approver_rule = _enlistment_approver_info(conn, r["desired_unit_id"], r["desired_position_id"], path=path, pos=pos)
+    d["approver_label"] = approver_rule["label"]
+    d["approver_scope"] = approver_rule["scope"]
+    d["approver_reason"] = approver_rule["reason"]
+    d["approver_admin_only"] = approver_rule["admin_only"]
     if r["created_member_id"]:
         m = conn.execute("SELECT display_name FROM members WHERE id=?", (r["created_member_id"],)).fetchone()
         d["created_member_name"] = m["display_name"] if m else None
@@ -888,7 +962,7 @@ def _validate_enlist_selection(conn, desired_unit_id, desired_position_id, desir
     · unit 은 대한민국 육군 직계의 제3보병사단/군사경찰단/군수부대/육군본부 산하 부대여야 한다.
     · 보직 scope 가 선택한 부대에서 허용하는 scope 집합(path['scopes'])에 포함되어야 한다.
     · 무직책(any)은 모든 부대, 군수(logistics)는 군수부대·단 산하 모든 부대,
-      최고지휘부(hq: 참모차장·총장·차관·장관·총리·국통)는 육군본부·군수부대에서 선택할 수 있다.
+      최고지휘부(hq: 참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자)는 육군본부·군수부대에서 선택할 수 있다.
     · battalion/company 문자열을 보냈으면 실제 편제 경로와 일치해야 한다.
     """
     unit = conn.execute("SELECT * FROM units WHERE id = ?", (desired_unit_id,)).fetchone()
@@ -946,7 +1020,15 @@ def list_enlistments(status: str | None = Query(default=None), user: dict = Depe
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY id DESC LIMIT 200"
         rows = conn.execute(sql, tuple(params)).fetchall()
-        items = [_enlistment_with_names(conn, r) for r in rows]
+        ctx = _approver_context(conn, user)
+        items = []
+        for r in rows:
+            item = _enlistment_with_names(conn, r)
+            path = repo.resolve_enlist_path(conn, r["desired_unit_id"])
+            item["can_review"] = bool(
+                r["status"] == "pending" and _enlistment_can_approve(ctx, item["approver_scope"], path)
+            )
+            items.append(item)
     return {"ok": True, "total": len(items), "items": items, "can_review": _can(user, "enlistment.review")}
 
 
@@ -1030,6 +1112,28 @@ def approve_enlistment(enlistment_id: int, body: EnlistmentReviewBody, request: 
             raise ApiError(404, "ENLISTMENT_NOT_FOUND", "해당 전입 신청을 찾을 수 없습니다.")
         if e["status"] != "pending":
             raise ApiError(409, "INVALID_STATE", f"이미 처리된 전입 신청입니다. (상태: {e['status']})")
+        # 승인 권한 범위 검사 — 소속본부·계급 체계에 맞는 승인권자만 승인/반려 가능
+        ctx = _approver_context(conn, user)
+        desired_path = repo.resolve_enlist_path(conn, e["desired_unit_id"])
+        desired_rule = _enlistment_approver_info(conn, e["desired_unit_id"], e["desired_position_id"], path=desired_path)
+        if not _enlistment_can_approve(ctx, desired_rule["scope"], desired_path):
+            raise ApiError(
+                403, "APPROVER_SCOPE_MISMATCH", desired_rule["reason"],
+                extra={"required_approver": desired_rule["label"], "approver_scope": desired_rule["scope"],
+                       "current_tier": user.get("tier")},
+            )
+        # 승인 시 부대·보직을 다른 대상으로 바꿔 배정하는 경우에도 최종 배정 대상의 승인 권한이 필요하다.
+        if body.unit_id is not None or body.position_id is not None:
+            final_unit_id = body.unit_id if body.unit_id is not None else e["desired_unit_id"]
+            final_pos_id = body.position_id if body.position_id is not None else e["desired_position_id"]
+            final_path = repo.resolve_enlist_path(conn, final_unit_id)
+            final_rule = _enlistment_approver_info(conn, final_unit_id, final_pos_id, path=final_path)
+            if not _enlistment_can_approve(ctx, final_rule["scope"], final_path):
+                raise ApiError(
+                    403, "APPROVER_SCOPE_MISMATCH", final_rule["reason"],
+                    extra={"required_approver": final_rule["label"], "approver_scope": final_rule["scope"],
+                           "current_tier": user.get("tier")},
+                )
         unit_id = body.unit_id if body.unit_id is not None else e["desired_unit_id"]
         position_id = body.position_id if body.position_id is not None else e["desired_position_id"]
         rank = (body.rank or e["desired_rank"] or "이병").strip()
@@ -1116,6 +1220,15 @@ def reject_enlistment(enlistment_id: int, body: ReviewBody, request: Request,
             raise ApiError(404, "ENLISTMENT_NOT_FOUND", "해당 전입 신청을 찾을 수 없습니다.")
         if e["status"] != "pending":
             raise ApiError(409, "INVALID_STATE", f"이미 처리된 전입 신청입니다. (상태: {e['status']})")
+        ctx = _approver_context(conn, user)
+        desired_path = repo.resolve_enlist_path(conn, e["desired_unit_id"])
+        desired_rule = _enlistment_approver_info(conn, e["desired_unit_id"], e["desired_position_id"], path=desired_path)
+        if not _enlistment_can_approve(ctx, desired_rule["scope"], desired_path):
+            raise ApiError(
+                403, "APPROVER_SCOPE_MISMATCH", desired_rule["reason"],
+                extra={"required_approver": desired_rule["label"], "approver_scope": desired_rule["scope"],
+                       "current_tier": user.get("tier")},
+            )
         conn.execute(
             "UPDATE enlistments SET status='rejected', reviewed_by=?, reviewed_at=?, review_note=? WHERE id=?",
             (user["display_name"], now, (body.note or "").strip() or None, enlistment_id),

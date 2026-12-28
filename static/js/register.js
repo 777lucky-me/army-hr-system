@@ -12,6 +12,7 @@
   var rankSel = document.getElementById("regRank");
   var summaryEl = document.getElementById("regSummary");
   var hierarchy = null;
+  var metaCache = null;
 
   function renderSummary(sel) {
     if (!summaryEl) return;
@@ -21,11 +22,14 @@
     }
     var path = [sel.top_unit_name, sel.battalion, sel.company].filter(Boolean).join(" · ");
     var tail = [sel.position_name, sel.rank].filter(Boolean).join(" · ");
-    summaryEl.innerHTML = "선택: <strong>" + A.esc(path) + "</strong>" + (tail ? " — " + A.esc(tail) : "");
+    var approver = A.enlistmentApproverLabel(metaCache, sel);
+    summaryEl.innerHTML = "선택: <strong>" + A.esc(path) + "</strong>" + (tail ? " — " + A.esc(tail) : "") +
+      (approver ? " <span class=\"small muted\">· 승인권자: " + A.esc(approver) + "</span>" : "");
   }
 
   // 공개 메타로 계층형 선택기 구성 (부대 → 대대 → 중대 → 직책 → 계급)
   A.api("/api/public/meta").then(function (meta) {
+    metaCache = meta;
     hierarchy = A.bindUnitHierarchy({
       meta: meta,
       unit: unitSel,
@@ -66,7 +70,7 @@
       }
     }).then(function () {
       if (window.Fx) { window.Fx.play("login"); window.Fx.stamp("전입", sel.top_unit_name || "신청"); }
-      A.toast("전입 신청을 접수했습니다. 중대장 이상의 승인을 기다려 주십시오.", "ok");
+      A.toast("전입 신청을 접수했습니다. 소속 본부 승인권자의 승인을 기다려 주십시오.", "ok");
       setTimeout(function () { location.href = "/hq"; }, 900);
     }).catch(function (err) {
       btn.disabled = false;
