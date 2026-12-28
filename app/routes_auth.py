@@ -157,6 +157,7 @@ def discord_callback(request: Request, code: str | None = None, state: str | Non
                     conn.execute("SELECT * FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
                 )
         linked = auth.self_member_row(conn, user)
+        pending_enlistment = auth.has_pending_enlistment(conn, user)
         if is_new_user:
             # Discord OAuth2 최초 가입 — 가입 이력·감사 로그 기록
             repo.login_log(conn, user, "register", ip, ua, detail=f"Discord OAuth2 최초 가입 · username={user['username']} · tier={tier}")
@@ -166,9 +167,10 @@ def discord_callback(request: Request, code: str | None = None, state: str | Non
             repo.login_log(conn, user, "login", ip, ua, detail=f"Discord OAuth2 · in_guild={in_guild} · tier={tier}")
             repo.audit(conn, user, "auth.login.discord", "user", user["id"], {"in_guild": in_guild, "tier": tier}, ip)
     request.session["discord_id"] = user["discord_id"]
-    # 아직 명부에 연결되지 않은 신규 Discord 사용자는 곧바로 계층형 전입 신청(/register)으로 안내
+    # 아직 명부에 연결되지 않았고 대기 중인 전입 신청도 없는 '완전 신규' Discord 사용자는
+    # 곧바로 계층형 전입 신청 페이지(/register)로 안내한다. (약관 미동의 시 /consent?next=/register)
     target = next_url
-    if linked is None and target in ("/hq", "/", ""):
+    if linked is None and not pending_enlistment and target in ("/hq", "/", ""):
         target = "/register"
     if not user["consented_at"]:
         import urllib.parse

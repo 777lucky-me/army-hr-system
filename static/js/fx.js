@@ -228,16 +228,232 @@
     setTimeout(function () { el.classList.remove("fx-pulse"); }, 1200);
   }
 
+  // ── 값 변경 하이라이트 펄스 (승인권자 힌트·요약 줄 등) ──────────────
+  function flash(el) {
+    if (!el || !el.classList) return;
+    el.classList.remove("fx-flash");
+    void el.offsetWidth;
+    el.classList.add("fx-flash");
+    setTimeout(function () { el.classList.remove("fx-flash"); }, 800);
+  }
+
+  // ── 오버레이(모달·바텀시트) 닫힘 exit 애니메이션 헬퍼 ────────────────
+  function hideOverlay(el, cb) {
+    if (!el || el.hidden) { if (cb) cb(); return; }
+    if (el.classList.contains("is-closing")) return;
+    var called = false;
+    function done() {
+      if (called) return;
+      called = true;
+      el.removeEventListener("animationend", onEnd);
+      el.classList.remove("is-closing");
+      el.hidden = true;
+      if (cb) cb();
+    }
+    function onEnd(ev) {
+      var t = ev.target;
+      if (t === el || (t && t.classList && t.classList.contains("modal"))) done();
+    }
+    if (reduceMotion()) { done(); return; }
+    el.classList.add("is-closing");
+    el.addEventListener("animationend", onEnd);
+    setTimeout(done, 320);
+  }
+
   // ── 페이지 진입 모션 ────────────────────────────────────────────────
+  // #main 에는 opacity 페이드만, 자식들에 fx-page-in(translate) 을 적용한다.
+  // → #main 자체에 transform 이 남지 않아 fixed 자식(HQ 탭바·모달)의 기준이 깨지지 않는다.
+  //   (클래스는 애니메이션 종료/타임아웃 후 반드시 제거, fill-mode: both 미사용)
+  var pageInTimer = null;
   function pageIn() {
     var main = document.getElementById("main");
     if (!main) return;
-    main.classList.remove("fx-page-in");
+    main.classList.remove("fx-page-out", "fx-page-in");
+    if (reduceMotion()) return;
+    if (pageInTimer) { clearTimeout(pageInTimer); pageInTimer = null; }
     void main.offsetWidth;
     main.classList.add("fx-page-in");
-    // 애니메이션 종료 후 클래스 제거 — main 에 transform 이 남아 fixed 자식(탭바·모달)의 기준이 되는 것 방지
-    setTimeout(function () { main.classList.remove("fx-page-in"); }, 420);
+    var cleared = false;
+    function clear() {
+      if (cleared) return;
+      cleared = true;
+      main.classList.remove("fx-page-in");
+      main.removeEventListener("animationend", onEnd);
+    }
+    function onEnd(ev) {
+      if (ev.target && ev.target.parentNode === main) clear();
+    }
+    main.addEventListener("animationend", onEnd);
+    pageInTimer = setTimeout(clear, 480);
   }
+
+  // ── 상단 2px 진행 바 (페이지 전환 + 스크롤 진행률) ──────────────────
+  var progressEl = null;
+  var progressNav = false;
+  var scrollRaf = null;
+  var scrollHideTimer = null;
+  function ensureProgress() {
+    if (progressEl && progressEl.parentNode) return progressEl;
+    progressEl = document.getElementById("fxProgress");
+    if (!progressEl) {
+      progressEl = document.createElement("div");
+      progressEl.id = "fxProgress";
+      progressEl.className = "fx-progress";
+      progressEl.setAttribute("aria-hidden", "true");
+      document.body.appendChild(progressEl);
+    }
+    return progressEl;
+  }
+  function progressReset() {
+    var el = ensureProgress();
+    progressNav = false;
+    clearTimeout(scrollHideTimer);
+    el.classList.remove("is-active", "is-nav");
+    el.style.transform = "scaleX(0)";
+  }
+  function progressEnter() {
+    if (reduceMotion()) return;
+    var el = ensureProgress();
+    progressNav = true;
+    el.classList.remove("is-active");
+    el.classList.add("is-nav");
+    el.style.transform = "scaleX(0.08)";
+    void el.offsetWidth;
+    el.classList.add("is-active");
+    el.style.transform = "scaleX(1)";
+    setTimeout(function () { progressNav = false; }, 430);
+    setTimeout(function () {
+      el.classList.remove("is-active");
+      setTimeout(function () {
+        if (progressNav) return;
+        el.style.transform = "scaleX(0)";
+        el.classList.remove("is-nav");
+      }, 260);
+    }, 450);
+  }
+  function progressExit() {
+    if (reduceMotion()) return;
+    var el = ensureProgress();
+    progressNav = true;
+    el.classList.remove("is-active");
+    el.classList.add("is-nav");
+    el.style.transform = "scaleX(0.55)";
+    void el.offsetWidth;
+    el.classList.add("is-active");
+    el.style.transform = "scaleX(1)";
+  }
+  function onScrollProgress() {
+    if (progressNav || reduceMotion() || scrollRaf) return;
+    var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    scrollRaf = raf(function () {
+      scrollRaf = null;
+      if (progressNav) return;
+      var el = ensureProgress();
+      var doc = document.documentElement;
+      var max = (doc.scrollHeight || 0) - window.innerHeight;
+      var y = window.scrollY || window.pageYOffset || 0;
+      var p = max > 4 ? Math.min(1, Math.max(0, y / max)) : 0;
+      el.classList.remove("is-nav");
+      el.style.transform = "scaleX(" + p.toFixed(4) + ")";
+      el.classList.add("is-active");
+      clearTimeout(scrollHideTimer);
+      scrollHideTimer = setTimeout(function () {
+        if (!progressNav) el.classList.remove("is-active");
+      }, 700);
+    });
+  }
+
+  // ── 내부 링크 클릭 시 짧은 퇴장(exit) 전환 후 이동 ──────────────────
+  var navigating = false;
+  function isInternalNavLink(a) {
+    if (!a || a.tagName !== "A") return false;
+    if (a.hasAttribute("download") || a.hasAttribute("data-no-transition")) return false;
+    var target = a.getAttribute("target");
+    if (target && target !== "_self") return false;
+    var rel = a.getAttribute("rel") || "";
+    if (rel.indexOf("external") >= 0) return false;
+    var href = a.getAttribute("href");
+    if (!href || href.charAt(0) !== "/" || href.indexOf("//") === 0) return false;
+    try {
+      var url = new URL(href, location.href);
+      if (url.origin !== location.origin) return false;
+      if (url.pathname === location.pathname && url.search === location.search) {
+        if (url.hash) return false;
+        if (url.href === location.href) return false;
+      }
+    } catch (e) { return false; }
+    return true;
+  }
+  function resetAfterNav() {
+    navigating = false;
+    document.documentElement.classList.remove("fx-leaving");
+    var main = document.getElementById("main");
+    if (main) main.classList.remove("fx-page-out", "fx-page-in");
+    progressReset();
+  }
+  document.addEventListener("click", function (ev) {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var el = ev.target;
+    var a = null;
+    while (el && el !== document.body) {
+      if (el.tagName === "A") { a = el; break; }
+      el = el.parentNode;
+    }
+    if (!a || !isInternalNavLink(a)) return;
+    if (navigating) { ev.preventDefault(); return; }
+    navigating = true;
+    ev.preventDefault();
+    var dest = a.href;
+    var main = document.getElementById("main");
+    var animate = !!(main && !reduceMotion());
+    document.documentElement.classList.add("fx-leaving");
+    progressExit();
+    if (animate) {
+      main.classList.remove("fx-page-in");
+      main.classList.add("fx-page-out");
+    }
+    play("page");
+    // 안전장치 — 이동이 취소/지연되어도 퇴장 상태에 갇히지 않도록 복구
+    setTimeout(function () { if (navigating) resetAfterNav(); }, 3200);
+    setTimeout(function () { window.location.href = dest; }, animate ? 140 : 0);
+  }, false);
+  // 뒤로가기 bfcache 복원 시 퇴장(fx-page-out) 상태 해제 + 재진입 모션
+  window.addEventListener("pageshow", function (ev) {
+    if (!ev.persisted && !navigating) return;
+    resetAfterNav();
+    if (ev.persisted) {
+      pageIn();
+      progressEnter();
+    }
+  });
+
+  // ── 버튼 미세 리플 (pointerdown) ────────────────────────────────────
+  document.addEventListener("pointerdown", function (ev) {
+    if (reduceMotion() || ev.button > 0) return;
+    var el = ev.target;
+    var host = null;
+    while (el && el !== document.body) {
+      if (el.matches && el.matches(".btn, .pubh__btn, .icon-btn, .modal-close, .org-toggle, .hq-tabbar__btn, .m-tabbar__item, .tab, .hq-nav button, .util-btn, .pubh__drawer-close")) {
+        host = el; break;
+      }
+      el = el.parentNode;
+    }
+    if (!host || host.disabled || host.classList.contains("is-disabled")) return;
+    try {
+      var rect = host.getBoundingClientRect();
+      var size = Math.max(rect.width, rect.height) * 1.9;
+      var rip = document.createElement("span");
+      rip.className = "fx-ripple";
+      rip.setAttribute("aria-hidden", "true");
+      rip.style.width = size + "px";
+      rip.style.height = size + "px";
+      rip.style.left = (ev.clientX - rect.left) + "px";
+      rip.style.top = (ev.clientY - rect.top) + "px";
+      host.classList.add("fx-ripple-host");
+      host.appendChild(rip);
+      setTimeout(function () { if (rip.parentNode) rip.parentNode.removeChild(rip); }, 560);
+    } catch (e) {}
+  }, { passive: true });
 
   // ── 스크롤 등장 (IntersectionObserver → .fx-reveal.is-in) ───────────
   var revealIO = null;
@@ -342,6 +558,8 @@
       btn.addEventListener("click", function () { setMuted(!isMuted()); });
     });
     pageIn();
+    progressEnter();
+    window.addEventListener("scroll", onScrollProgress, { passive: true });
     initReveal();
     initHeader();
   }
@@ -355,7 +573,10 @@
     countUp: countUp,
     stagger: stagger,
     pulse: pulse,
+    flash: flash,
     pageIn: pageIn,
+    hideOverlay: hideOverlay,
+    reduceMotion: reduceMotion,
     denied: denied,
     isMuted: isMuted,
     setMuted: setMuted,

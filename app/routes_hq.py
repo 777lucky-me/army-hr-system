@@ -260,7 +260,7 @@ def my_info(user: dict = Depends(auth.require_user)):
                 for l in conn.execute("SELECT * FROM leaves WHERE member_id=? ORDER BY id DESC LIMIT 10", (row["id"],)).fetchall()
             ]
             payload["enlistments"] = [
-                _enlistment_dict(e)
+                _enlistment_with_names(conn, e)
                 for e in conn.execute(
                     "SELECT * FROM enlistments WHERE applicant_discord_id=? ORDER BY id DESC LIMIT 10", (user["discord_id"],)
                 ).fetchall()
@@ -272,7 +272,7 @@ def my_info(user: dict = Depends(auth.require_user)):
         else:
             payload = {
                 "enlistments": [
-                    _enlistment_dict(e)
+                    _enlistment_with_names(conn, e)
                     for e in conn.execute(
                         "SELECT * FROM enlistments WHERE applicant_discord_id=? ORDER BY id DESC LIMIT 10", (user["discord_id"],)
                     ).fetchall()

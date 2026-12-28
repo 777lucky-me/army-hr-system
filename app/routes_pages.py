@@ -70,7 +70,12 @@ def page_lookup(request: Request, user: dict | None = Depends(auth.get_optional_
 def page_login(request: Request, user: dict | None = Depends(auth.get_optional_user), next: str = "/hq",
                error: str | None = None, notice: str | None = None):
     if user and user.get("consented_at"):
-        return RedirectResponse(auth.clean_next(next, "/hq"), status_code=302)
+        target = auth.clean_next(next, "/hq")
+        if target in ("/hq", "/", ""):
+            with db() as conn:
+                if auth.needs_enlistment_registration(conn, user):
+                    target = "/register"
+        return RedirectResponse(target, status_code=302)
     demo_accounts = [
         {"tier": t, "label": rules.TIER_LABELS[t], "description": rules.TIER_DESCRIPTIONS[t],
          "blurb": auth.DEMO_ACCOUNTS[t]["blurb"], "icon": auth.DEMO_ACCOUNTS[t]["icon"]}
@@ -89,21 +94,27 @@ def page_register(request: Request, user: dict | None = Depends(auth.get_optiona
     """Discord 전용 가입·전입 신청 페이지.
 
     · 비로그인: 로컬 가입 폼 없이 [Discord로 로그인] 안내 카드만 표시
-    · Discord 로그인 후(명부 미연결): 부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급 계층형 전입 신청 폼
-    · 이미 명부에 연결된 사용자: /hq 로 안내
+    · Discord 로그인 후(명부 미연결 · 대기 신청 없음): 부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급 계층형 전입 신청 폼
+    · 이미 명부에 연결되었거나 대기 중인 전입 신청이 있는 사용자: /hq 로 안내
     """
     already_member = False
+    pending_enlistment = False
     if user is not None:
         with db() as conn:
             already_member = auth.self_member_row(conn, user) is not None
-        if already_member and user.get("consented_at"):
-            return RedirectResponse(auth.clean_next(next, "/hq"), status_code=302)
+            pending_enlistment = auth.has_pending_enlistment(conn, user)
+        if (already_member or pending_enlistment) and user.get("consented_at"):
+            target = auth.clean_next(next, "/hq")
+            if target in ("/register", "/", ""):
+                target = "/hq"
+            return RedirectResponse(target, status_code=302)
+    applied = already_member or pending_enlistment
     return templates.TemplateResponse(
         request, "register.html",
         _ctx(request, user, "login", "회원가입",
              next_url=auth.clean_next(next, "/register"),
-             register_mode=("guest" if user is None else ("already" if already_member else "discord")),
-             already_member=already_member),
+             register_mode=("guest" if user is None else ("already" if applied else "discord")),
+             already_member=applied),
     )
 
 
@@ -111,9 +122,15 @@ def page_register(request: Request, user: dict | None = Depends(auth.get_optiona
 def page_consent(request: Request, user: dict | None = Depends(auth.get_optional_user), next: str = "/hq"):
     if not user:
         return RedirectResponse("/login?next=" + auth.clean_next(next, "/hq"), status_code=302)
+    target = auth.clean_next(next, "/hq")
+    # 완전 신규(명부 미연결 · 대기 신청 없음) 사용자는 동의 직후 곧바로 /register 로 이동한다.
+    if target in ("/hq", "/", ""):
+        with db() as conn:
+            if auth.needs_enlistment_registration(conn, user):
+                target = "/register"
     return templates.TemplateResponse(
         request, "consent.html",
-        _ctx(request, user, "login", "이용약관 및 개인정보 동의", next_url=auth.clean_next(next, "/hq")),
+        _ctx(request, user, "login", "이용약관 및 개인정보 동의", next_url=target),
     )
 
 
@@ -126,9 +143,15 @@ def page_terms(request: Request, user: dict | None = Depends(auth.get_optional_u
 def page_hq(request: Request, user: dict | None = Depends(auth.get_optional_user)):
     if not user:
         return RedirectResponse("/login?next=/hq", status_code=302)
+    with db() as conn:
+        needs_register = auth.needs_enlistment_registration(conn, user)
     if not user.get("consented_at"):
-        return RedirectResponse("/consent?next=/hq", status_code=302)
+        # 완전 신규(명부 미연결 · 대기 신청 없음) 사용자는 약관 동의 직후 /register 로 이어지게 한다.
+        return RedirectResponse("/consent?next=" + ("/register" if needs_register else "/hq"), status_code=302)
+    if needs_register:
+        return RedirectResponse("/register", status_code=302)
     # ZERO-LEAK UI: 역할(티어)에 허용된 탭만 서버 템플릿에서 렌더링한다.
+    # (enlistments '전입 심사' 탭은 enlistment.review 권한이 있는 company_cmd·battalion_cmd·admin 전용)
     tabs = rules.tabs_for(user["tier"])
     tab_keys = [t["key"] for t in tabs]
     default_tab = "overview" if "overview" in tab_keys else (tab_keys[0] if tab_keys else "myinfo")

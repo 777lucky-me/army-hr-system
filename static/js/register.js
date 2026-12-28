@@ -13,18 +13,25 @@
   var summaryEl = document.getElementById("regSummary");
   var hierarchy = null;
   var metaCache = null;
+  var lastSummaryHtml = "";
 
   function renderSummary(sel) {
     if (!summaryEl) return;
+    var html;
     if (!sel || !sel.top_unit_id) {
-      summaryEl.textContent = "부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급을 선택하십시오.";
-      return;
+      html = '<span class="summary-placeholder">부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급을 선택하십시오.</span>';
+    } else {
+      var path = [sel.top_unit_name, sel.battalion, sel.company].filter(Boolean).join(" · ");
+      var tail = [sel.position_name, sel.rank].filter(Boolean).join(" · ");
+      var approver = A.enlistmentApproverLabel(metaCache, sel);
+      html = '<span class="summary-key">선택</span><strong>' + A.esc(path) + "</strong>" +
+        (tail ? '<span class="summary-sep">—</span><span>' + A.esc(tail) + "</span>" : "") +
+        (approver ? '<span class="approver-badge">승인권자 · ' + A.esc(approver) + "</span>" : "");
     }
-    var path = [sel.top_unit_name, sel.battalion, sel.company].filter(Boolean).join(" · ");
-    var tail = [sel.position_name, sel.rank].filter(Boolean).join(" · ");
-    var approver = A.enlistmentApproverLabel(metaCache, sel);
-    summaryEl.innerHTML = "선택: <strong>" + A.esc(path) + "</strong>" + (tail ? " — " + A.esc(tail) : "") +
-      (approver ? " <span class=\"small muted\">· 승인권자: " + A.esc(approver) + "</span>" : "");
+    if (html === lastSummaryHtml) return;
+    lastSummaryHtml = html;
+    summaryEl.innerHTML = html;
+    if (window.Fx && window.Fx.flash) window.Fx.flash(summaryEl);
   }
 
   // 공개 메타로 계층형 선택기 구성 (부대 → 대대 → 중대 → 직책 → 계급)

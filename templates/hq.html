@@ -91,55 +91,23 @@
     {% endif %}
 
     {% if 'enlistments' in tab_keys %}
-    <!-- 전입 -->
+    <!-- 전입 심사 (enlistment.review 승인 권한자 전용 — 신청 작성 폼 없이 들어온 신청 목록만 노출) -->
     <section class="hq-panel" id="panel-enlistments" hidden>
-      <p class="panel-desc">전입 신청입니다. 부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급 순서로 선택해 신청하고, 접수된 신청은 심사를 거쳐 확정됩니다.</p>
-      <div class="card" style="margin-bottom: 18px;">
-        <div class="card-head"><h3>전입 신청</h3><span class="chip">부대 → 대대 → 중대 → 직책 → 계급</span></div>
-        <form id="enlistForm" class="form-grid cols-3" autocomplete="off">
-          <div class="field">
-            <label for="enlistUnit">부대 (보직군)</label>
-            <select id="enlistUnit" required></select>
-          </div>
-          <div class="field">
-            <label for="enlistBattalion">대대</label>
-            <select id="enlistBattalion" required></select>
-          </div>
-          <div class="field">
-            <label for="enlistCompany">중대</label>
-            <select id="enlistCompany"></select>
-          </div>
-          <div class="field">
-            <label for="enlistPosition">배치 보직</label>
-            <select id="enlistPosition" required></select>
-            <span class="hint">선택한 부대 단계에 맞는 직책만 표시됩니다.</span>
-          </div>
-          <div class="field">
-            <label for="enlistRank">배치 계급</label>
-            <select id="enlistRank"></select>
-            <span class="hint">신규 입대 기본 계급은 이병입니다.</span>
-          </div>
-          <div class="field">
-            <label for="enlistName">이름 (명부 표시명)</label>
-            <input type="text" id="enlistName" maxlength="60" required placeholder="예: 玄雪 (j.fxz)">
-          </div>
-          <div class="field">
-            <label for="enlistHandle">디스코드 핸들 (선택)</label>
-            <input type="text" id="enlistHandle" maxlength="60" placeholder="예: j.fxz">
-          </div>
-          <div class="field">
-            <label for="enlistNote">지원 사유 / 각오</label>
-            <input type="text" id="enlistNote" maxlength="200" placeholder="예: 군사경찰단 제1대대 1중대에서 복무하겠습니다.">
-          </div>
-          <div class="full btn-row">
-            <button class="btn btn-primary" type="submit" id="enlistSubmit">전입 신청</button>
-            <span class="small muted" id="enlistApproverHint"></span>
-          </div>
-        </form>
+      <p class="panel-desc">들어온 전입 신청 목록입니다. 소속 본부 승인권자만 승인·반려할 수 있으며, 신규 입대자의 전입 신청 작성은 Discord 로그인 직후 <strong>전입 신청 페이지</strong>에서 진행됩니다.</p>
+      <div class="enl-filter-box">
+        <div class="tabs enl-filter-tabs" id="enlFilterTabs" role="tablist" aria-label="전입 신청 상태 필터">
+          <button type="button" class="tab is-active" role="tab" aria-selected="true" data-enl-filter="all">전체 <span class="count" data-enl-count="all">0</span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-enl-filter="pending">대기 <span class="count" data-enl-count="pending">0</span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-enl-filter="approved">승인 <span class="count" data-enl-count="approved">0</span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-enl-filter="rejected">반려 <span class="count" data-enl-count="rejected">0</span></button>
+        </div>
       </div>
-      <div class="card-head"><h3>전입 신청 목록</h3><span class="small muted" id="enlistListInfo"></span></div>
+      <div class="enl-list-head">
+        <h3>전입 신청 목록</h3>
+        <span class="small muted" id="enlistListInfo"></span>
+      </div>
       <div class="table-wrap">
-        <table class="data">
+        <table class="data enl-table">
           <thead><tr><th>#</th><th>신청자</th><th>부대</th><th>대대</th><th>중대</th><th>배치 보직</th><th>배치 계급</th><th>사유</th><th>상태</th><th>승인권자</th><th>신청</th><th>처리</th></tr></thead>
           <tbody id="enlistTable"><tr><td colspan="12" class="muted">불러오는 중…</td></tr></tbody>
         </table>

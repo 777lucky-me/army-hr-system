@@ -43,28 +43,28 @@
     {% else %}
     <div class="card">
       <div class="card-head"><h3>계층형 전입 신청</h3><span class="chip">Discord 인증 완료 · {{ user.display_name }}</span></div>
-      <form id="registerForm" class="form-grid cols-3" autocomplete="off">
-        <div class="field">
+      <form id="registerForm" class="form-grid cols-3 form-steps" autocomplete="off">
+        <div class="field step">
           <label for="regUnit">부대 (보직군)</label>
           <select id="regUnit" required></select>
-          <span class="hint">제3보병사단 또는 군사경찰단</span>
+          <span class="hint">제3보병사단 · 군사경찰단 · 군수부대 · 육군본부</span>
         </div>
-        <div class="field">
+        <div class="field step">
           <label for="regBattalion">대대</label>
           <select id="regBattalion" required></select>
           <span class="hint">본부·참모부·특수임무대는 본부/직할로 선택됩니다.</span>
         </div>
-        <div class="field">
+        <div class="field step">
           <label for="regCompany">중대</label>
           <select id="regCompany"></select>
           <span class="hint">대대가 없으면 ‘해당 없음(본부/직할)’으로 자동 처리됩니다.</span>
         </div>
-        <div class="field">
+        <div class="field step">
           <label for="regPosition">배치 보직</label>
           <select id="regPosition" required></select>
           <span class="hint">선택한 부대 단계에 맞는 직책만 표시됩니다. 기본값은 일반병입니다.</span>
         </div>
-        <div class="field">
+        <div class="field step">
           <label for="regRank">배치 계급</label>
           <select id="regRank" required></select>
           <span class="hint">신규 입대 기본 계급은 이병입니다.</span>
@@ -74,7 +74,7 @@
           <input type="text" id="regNote" maxlength="200" placeholder="예: 군사경찰단 제1대대 1중대에서 복무하겠습니다.">
         </div>
         <div class="full">
-          <div class="callout" id="regSummary" style="margin-bottom: 10px;">부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급을 선택하십시오.</div>
+          <div class="callout summary-line" id="regSummary" style="margin-bottom: 10px;">부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급을 선택하십시오.</div>
         </div>
         <div class="full btn-row">
           <button class="btn btn-primary btn-lg" type="submit" id="registerSubmit" style="width: 100%;">전입 신청 제출하기</button>

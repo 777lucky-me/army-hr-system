@@ -552,7 +552,8 @@ def main() -> int:
               and me0["user"]["linked_member_id"] is None, json.dumps(me0.get("user"), ensure_ascii=False)[:300])
         check("register: 세션 쿠키 army_hr_session 발급", "army_hr_session" in member.cookies.get_dict())
         r = member.get(base + "/hq", allow_redirects=False, timeout=10)
-        check("GET /hq (미동의) → /consent 리다이렉트", r.status_code in (302, 307) and "/consent?next=/hq" in r.headers.get("location", ""), r.headers.get("location", ""))
+        check("GET /hq (미동의 · 완전 신규) → /consent?next=/register 리다이렉트",
+              r.status_code in (302, 307) and "/consent?next=/register" in r.headers.get("location", ""), r.headers.get("location", ""))
         reg_disc_html = member.get(base + "/register", timeout=10).text
         check("Discord 로그인 후 /register: 계층형 전입 신청 폼 열림 (부대/대대/중대/배치 보직/배치 계급) + 로컬 가입 필드 없음",
               all(k in reg_disc_html for k in ['id="registerForm"', 'id="regUnit"', 'id="regBattalion"', 'id="regCompany"', 'id="regPosition"', 'id="regRank"'])
@@ -563,6 +564,16 @@ def main() -> int:
         check("동의 거부 → 400 CONSENT_REQUIRED", r.status_code == 400 and err_code(r)[0] == "CONSENT_REQUIRED")
         r = member.post(base + "/api/consent", json={"agree": True}, timeout=10)
         check("동의 → 200 · consented_at 저장", r.status_code == 200 and r.json().get("consented_at"))
+        # 동의 직후 — 아직 명부 미연결 · 대기 신청 없음 → /hq 대신 /register 로 즉시 안내
+        r = member.get(base + "/hq", allow_redirects=False, timeout=10)
+        check("동의 직후(명부 미연결 · 대기 신청 없음) GET /hq → /register 리다이렉트",
+              r.status_code in (302, 307) and r.headers.get("location", "").endswith("/register"), r.headers.get("location", ""))
+        r = member.get(base + "/login", allow_redirects=False, timeout=10)
+        check("명부 미연결 신규 Discord 로그인 상태 GET /login → /register 리다이렉트",
+              r.status_code in (302, 307) and r.headers.get("location", "").endswith("/register"), r.headers.get("location", ""))
+        r = member.get(base + "/consent", allow_redirects=False, timeout=10)
+        check("동의 페이지: 완전 신규 유저는 next_url=/register 로 안내",
+              r.status_code == 200 and 'window.AHR_NEXT = "/register"' in r.text, str(r.status_code))
 
         # (d) 계층형 전입 신청 서버 검증
         r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 1, "desired_position_id": 20}, timeout=10)
@@ -599,10 +610,15 @@ def main() -> int:
               and it1.get("desired_company") == "1중대" and it1.get("desired_unit_path") == "군사경찰단 · 제1대대 · 1중대"
               and it1.get("desired_position_name") == "군사경찰" and it1.get("desired_rank") == "이병", json.dumps(it1, ensure_ascii=False)[:300])
         hq_html = member.get(base + "/hq", timeout=10)
-        check("GET /hq (동의 후) → 200 · 대시보드 · 미치환 Jinja 없음", hq_html.status_code == 200 and "인사행정 대시보드" in hq_html.text and "{{" not in hq_html.text and "{%" not in hq_html.text)
-        check("GET /hq 전입 패널: 계층형 선택기(enlistUnit·enlistBattalion·enlistCompany·enlistPosition·enlistRank) + 대대/중대 열",
-              all(k in hq_html.text for k in ['id="enlistUnit"', 'id="enlistBattalion"', 'id="enlistCompany"', 'id="enlistPosition"', 'id="enlistRank"'])
-              and "<th>대대</th>" in hq_html.text and "<th>중대</th>" in hq_html.text)
+        check("GET /hq (동의 후 · 전입 대기) → 200 · 대시보드 · 미치환 Jinja 없음", hq_html.status_code == 200 and "인사행정 대시보드" in hq_html.text and "{{" not in hq_html.text and "{%" not in hq_html.text)
+        check("전입 대기 단원 /hq: '전입 신청' 탭·전입 심사 패널·신청 폼 미렌더링 (승인권자 전용)",
+              all(k not in hq_html.text for k in ['data-tab="enlistments"', 'id="panel-enlistments"', 'id="enlistForm"',
+                                                 'id="enlistUnit"', 'id="enlistBattalion"', 'id="enlistCompany"', 'id="enlistPosition"',
+                                                 'id="enlistRank"', '전입 심사']),
+              "enlistments tab/form leaked to member")
+        r = member.get(base + "/register", allow_redirects=False, timeout=10)
+        check("전입 신청을 제출한(명부 연결된) 단원 GET /register → /hq 리다이렉트",
+              r.status_code in (302, 307) and r.headers.get("location", "").endswith("/hq"), r.headers.get("location", ""))
         check("GET /consent (로그인 상태) → 200 · 동의 본문", member.get(base + "/consent", timeout=10).status_code == 200)
 
         mi = member.get(base + "/api/hq/me", timeout=10).json()
@@ -610,6 +626,12 @@ def main() -> int:
         check("가입 직후: 내 정보 = 김군경 · 이병 · 전입 대기 · 부대/보직 미배속",
               mi["member"] and sm["display_name"] == "김군경" and sm["rank"] == "이병" and sm["status"] == "pending" and sm["unit"] is None and sm["position"] is None,
               json.dumps({k: sm.get(k) for k in ("display_name", "rank", "status", "unit", "position")}, ensure_ascii=False))
+        check("내 정보(self.enlistments): 전입 대기 상태 · 승인권자 라벨 · 계층 정보 포함",
+              bool(sm.get("enlistments")) and sm["enlistments"][0]["status"] == "pending"
+              and sm["enlistments"][0].get("approver_label") == "군사경찰단 제1대대 1중대 본부"
+              and sm["enlistments"][0].get("desired_top_unit_name") == "군사경찰단"
+              and sm["enlistments"][0].get("desired_company") == "1중대",
+              json.dumps((sm.get("enlistments") or [None])[0], ensure_ascii=False)[:300])
         enl = member.get(base + "/api/hq/enlistments", timeout=10).json()
         check("가입 직후: 전입 신청 1건 자동 등록 (군사경찰단 · 제1대대 · 1중대 · 군사경찰 · 이병)",
               enl["total"] == 1 and enl["can_review"] is False and enl["items"][0]["id"] == soldier1_enl and enl["items"][0]["status"] == "pending"
@@ -1303,8 +1325,8 @@ def main() -> int:
         all_tabs = ["overview", "myinfo", "settlement", "enlistments", "promotions", "leaves", "members",
                     "points", "recommendations", "bans", "notices", "roles", "users", "audit", "loginlogs"]
         role_tabs = {
-            "member": (member, ["myinfo", "enlistments", "promotions", "leaves"]),
-            "hr": (hr, ["myinfo", "enlistments", "promotions", "leaves", "points", "members"]),
+            "member": (member, ["myinfo", "promotions", "leaves"]),
+            "hr": (hr, ["myinfo", "promotions", "leaves", "points", "members"]),
             "company_cmd": (cc, ["myinfo", "enlistments", "promotions", "leaves", "members", "notices", "recommendations"]),
             "battalion_cmd": (bc, ["myinfo", "enlistments", "promotions", "leaves", "members", "notices", "recommendations", "bans"]),
             "admin": (ad, all_tabs),
@@ -1329,12 +1351,23 @@ def main() -> int:
         cc_html = cc.get(base + "/hq", timeout=10).text
         check("ZERO-LEAK company_cmd: 전출 승인·진급 최종 승인·제명·감사·역할·사용자 계정 없음",
               all(w not in cc_html for w in ["진급 최종 승인", "제명 관리", "감사 로그", "역할·권한", "사용자 계정", "접속 기록"]))
+        # 승인 권한자(enlistment.review)의 '전입 심사' 탭 — 신청 작성 폼 없이 신청자 목록만 노출
+        check("승인권자(company_cmd) /hq 전입 심사: 탭·패널·신청자 목록·상태 필터(대기/승인/반려) 노출 · #enlistForm 신청 폼 미노출",
+              all(k in cc_html for k in ['data-tab="enlistments"', 'id="panel-enlistments"', 'id="enlistTable"',
+                                        'id="enlFilterTabs"', 'data-enl-filter="pending"', 'data-enl-filter="approved"', 'data-enl-filter="rejected"'])
+              and all(k not in cc_html for k in ['id="enlistForm"', 'id="enlistUnit"', 'id="enlistBattalion"', 'id="enlistCompany"',
+                                                 'id="enlistPosition"', 'id="enlistRank"', 'id="enlistApproverHint"']),
+              "approver enlistments panel mismatch")
+        check("승인권자 없는 member/hr: data-tab=enlistments · panel-enlistments · enlistTable · enlistForm 모두 없음",
+              all(k not in member_html and k not in hr_html for k in ['data-tab="enlistments"', 'id="panel-enlistments"', 'id="enlistTable"', 'id="enlistForm"']))
         bc_html = bc.get(base + "/hq", timeout=10).text
         check("ZERO-LEAK battalion_cmd: 역할·권한·감사 로그·접속 기록·사용자 계정 없음",
               all(w not in bc_html for w in ["역할·권한", "감사 로그", "접속 기록", "사용자 계정", "roleMappingRoot", "auditTable", "usersTable"]))
         admin_html = ad.get(base + "/hq", timeout=10).text
         check("ZERO-LEAK admin: 전체 15개 탭(역할·권한·사용자 계정·감사 로그·접속 기록 포함) + 비밀번호 변경 모달",
               all(f'data-tab="{t}"' in admin_html for t in all_tabs) and 'id="pwModal"' in admin_html and 'id="pwForm"' in admin_html)
+        check("승인권자(battalion_cmd·admin)도 /hq 에 전입 신청 작성 폼(#enlistForm) 없음 · 전입 심사 목록만",
+              all('id="enlistForm"' not in x and 'id="enlistTable"' in x for x in [bc_html, admin_html]))
 
         check("admin: logout → ok", ad.post(base + "/auth/logout", timeout=10).json().get("ok") is True)
         check("admin 로그아웃 후 audit_logs → 401", ad.get(base + "/api/hq/audit_logs", timeout=10).status_code == 401)
@@ -1355,6 +1388,11 @@ def main() -> int:
         check("fx.js: 승인 도장 스탬프 · 쉐이크 · 카운트업 · 스태거 · 펄스", all(k in fx_js for k in ["fx-stamp-overlay", "fx-stamp-seal", "fx-shake", "countUp", "stagger", "pulse"]))
         check("style.css: 스탬프 쾅 · 쉐이크 · 스태거 · 타이머 펄스 · 페이지 진입 키프레임", all(k in css for k in ["@keyframes fx-stamp-slam", "@keyframes fx-shake-kf", "@keyframes fx-stagger-in", "@keyframes fx-timer-pulse", "@keyframes fx-page-in"]))
         check("style.css: 5단계 티어 칩(tier-hr·company_cmd·battalion_cmd) · 계급장 뱃지", all(k in css for k in [".tier-hr", ".tier-company_cmd", ".tier-battalion_cmd", ".rank-badge", ".rank-insignia"]))
+        check("style.css: @view-transition 크로스페이드 · 페이지 퇴장(fx-page-out) · 방향성 패널 전환 · 진행 바 · 모달 퇴장 키프레임",
+              all(k in css for k in ["@view-transition", "@keyframes fx-page-out", "@keyframes fx-panel-in-left", "@keyframes fx-panel-in-right",
+                                    "@keyframes fx-backdrop-out", "@keyframes fx-modal-out", "@keyframes fx-sheet-down", ".fx-progress", ".hq-nav-ind", ".m-tabbar__ind"]))
+        check("fx.js: 내부 링크 퇴장 전환(fx-page-out) · bfcache pageshow 해제 · 진행 바 · hideOverlay · flash · prefers-reduced-motion",
+              all(k in fx_js for k in ["fx-page-out", "pageshow", "fxProgress", "hideOverlay", "flash", "prefers-reduced-motion"]))
         base_html = anon.get(base + "/", timeout=10).text
         check("base.html: 상단 음소거 토글 버튼(id=sfxToggle) + fx.js 로드", 'id="sfxToggle"' in base_html and "/static/js/fx.js" in base_html)
         check("base.html: 대한민국 육군 인사행정체계 브랜드 + 비공식 고지", "대한민국 육군 인사행정체계" in base_html and "비공식 인사행정 도구" in base_html)

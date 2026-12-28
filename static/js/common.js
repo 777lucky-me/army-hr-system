@@ -463,6 +463,40 @@
   }
   initTabs();
 
+  // ── 모바일 하단 탭바 활성 인디케이터 슬라이드 + 아이콘 바운스 ─────────
+  (function initMobileTabbarIndicator() {
+    var tabbar = document.getElementById("mobileTabbar");
+    if (!tabbar) return;
+    var ind = tabbar.querySelector(".m-tabbar__ind");
+    if (!ind) {
+      ind = document.createElement("span");
+      ind.className = "m-tabbar__ind";
+      ind.setAttribute("aria-hidden", "true");
+      tabbar.appendChild(ind);
+    }
+    function position() {
+      var active = tabbar.querySelector(".m-tabbar__item.is-active");
+      if (!active || !active.offsetWidth) { tabbar.classList.remove("has-ind"); return; }
+      var x = active.offsetLeft + active.offsetWidth / 2;
+      tabbar.style.setProperty("--ind-x", x + "px");
+      tabbar.classList.add("has-ind");
+    }
+    var raf = null;
+    function schedule() {
+      if (raf) return;
+      var r = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+      raf = r(function () { raf = null; position(); });
+    }
+    schedule();
+    window.addEventListener("resize", schedule);
+    window.addEventListener("load", schedule);
+    window.addEventListener("orientationchange", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    if (document.fonts && document.fonts.ready) {
+      try { document.fonts.ready.then(schedule); } catch (e) {}
+    }
+  })();
+
   // ── 계층형 전입 선택 (부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급) ──
   // 소대(platoon) 단계는 없다. 상위 선택이 바뀌면 하위 드롭다운을 자동으로 다시 채운다.
   function bindUnitHierarchy(cfg) {

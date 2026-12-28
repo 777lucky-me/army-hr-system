@@ -21,7 +21,8 @@
     promoMeta: null,
     leaveMeta: null,
     rolesData: null,
-    enlistHierarchy: null
+    enlistFilter: "all",
+    enlistData: null
   };
 
   function $(id) { return document.getElementById(id); }
@@ -77,32 +78,8 @@
     return A.api("/api/public/meta").then(function (data) {
       state.meta = data;
       fillMetaSelects();
-      initEnlistHierarchy();
       return data;
     });
-  }
-
-  function initEnlistHierarchy() {
-    if (state.enlistHierarchy || !state.meta || !$("enlistForm")) return;
-    state.enlistHierarchy = A.bindUnitHierarchy({
-      meta: state.meta,
-      unit: $("enlistUnit"),
-      battalion: $("enlistBattalion"),
-      company: $("enlistCompany"),
-      position: $("enlistPosition"),
-      rank: $("enlistRank"),
-      defaultPositionName: "일반병",
-      defaultRank: "이병",
-      onChange: updateEnlistApproverHint
-    });
-    updateEnlistApproverHint(state.enlistHierarchy.selection());
-  }
-
-  function updateEnlistApproverHint(sel) {
-    var el = $("enlistApproverHint");
-    if (!el) return;
-    var label = A.enlistmentApproverLabel(state.meta, sel);
-    el.textContent = label ? "예상 승인권자: " + label : "";
   }
 
   function optionsFrom(list, labelFn, keepValue, blankLabel) {
@@ -212,20 +189,54 @@
     }
     return "myinfo";
   }
+  function tabIndex(tab) {
+    for (var i = 0; i < navBtns.length; i++) {
+      if (navBtns[i].getAttribute("data-tab") === tab) return i;
+    }
+    return -1;
+  }
+
+  // ── 사이드바 활성 메뉴 슬라이딩 인디케이터 ──────────────────────────
+  function moveNavIndicator() {
+    var nav = $("hqNav");
+    if (!nav) return;
+    var ind = nav.querySelector(".hq-nav-ind");
+    if (!ind) {
+      ind = document.createElement("span");
+      ind.className = "hq-nav-ind";
+      ind.setAttribute("aria-hidden", "true");
+      nav.insertBefore(ind, nav.firstChild);
+    }
+    var active = nav.querySelector("button.is-active:not([hidden])");
+    if (!active || !active.offsetHeight) { ind.classList.remove("is-ready"); return; }
+    ind.style.height = active.offsetHeight + "px";
+    ind.style.transform = "translate3d(0," + active.offsetTop + "px,0)";
+    ind.classList.add("is-ready");
+  }
+  window.addEventListener("resize", moveNavIndicator);
+
   function switchTab(tab) {
     if (!tabAllowed(tab)) tab = firstAllowedTab();
+    var prevTab = state.activeTab;
+    var fromIdx = tabIndex(prevTab);
+    var toIdx = tabIndex(tab);
+    var dir = (toIdx >= 0 && fromIdx >= 0 && toIdx < fromIdx) ? "left" : "right";
     state.activeTab = tab;
     navBtns.forEach(function (b) { b.classList.toggle("is-active", b.getAttribute("data-tab") === tab); });
     Array.prototype.forEach.call(document.querySelectorAll(".hq-panel"), function (p) {
+      p.classList.remove("fx-panel-in", "fx-panel-in-left", "fx-panel-in-right");
       p.hidden = p.id !== "panel-" + tab;
     });
     try { history.replaceState(null, "", tab === (window.AHR_DEFAULT_TAB || "overview") ? location.pathname : "#" + tab); } catch (e) {}
     var panel = $("panel-" + tab);
-    if (panel) {
-      panel.classList.remove("fx-page-in", "fx-panel-in");
+    if (panel && !(Fx && Fx.reduceMotion && Fx.reduceMotion())) {
       void panel.offsetWidth;
-      panel.classList.add("fx-panel-in");
+      var cls = dir === "left" ? "fx-panel-in-left" : "fx-panel-in-right";
+      panel.classList.add(cls);
+      // 자식 스태거까지 끝난 뒤 클래스 제거 (transform 잔류 방지)
+      setTimeout(function () { panel.classList.remove(cls); }, 650);
     }
+    moveNavIndicator();
     syncMobileNav(tab);
     closeHqDrawer();
     if (isMobileNav()) {
@@ -239,7 +250,7 @@
       case "overview": loadSummary(); break;
       case "myinfo": loadMyInfo(); break;
       case "settlement": loadSettlement(); break;
-      case "enlistments": ensureDataForSelects().then(prefillEnlistForm).then(loadEnlistments).catch(handleErr); break;
+      case "enlistments": loadEnlistments(); setTimeout(function () { A.syncTabs($("panel-enlistments")); }, 60); break;
       case "promotions": ensureDataForSelects().then(initPromotionsTab).catch(handleErr); break;
       case "leaves": ensureDataForSelects().then(initLeavesTab).catch(handleErr); break;
       case "members": loadMeta().then(function () { return loadMembersCache(true); }).then(function () { renderMembersTable(); }).catch(handleErr); break;
@@ -285,12 +296,27 @@
   function closeHqDrawer() { setHqDrawer(false); }
   function toggleHqDrawer() { setHqDrawer(!document.body.classList.contains("hq-drawer-open")); }
 
+  function positionHqTabbarInd() {
+    if (!hqTabbar) return;
+    var ind = hqTabbar.querySelector(".hq-tabbar__ind");
+    if (!ind) return;
+    var active = hqTabbar.querySelector(".hq-tabbar__btn.is-active");
+    if (!active || !active.offsetWidth) { hqTabbar.classList.remove("has-ind"); return; }
+    hqTabbar.style.setProperty("--hq-ind-x", (active.offsetLeft + active.offsetWidth / 2) + "px");
+    hqTabbar.classList.add("has-ind");
+  }
   function syncMobileNav(tab) {
     if (!hqTabbar) return;
     Array.prototype.forEach.call(hqTabbar.querySelectorAll("[data-go-tab]"), function (b) {
       b.classList.toggle("is-active", b.getAttribute("data-go-tab") === tab);
     });
+    var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    raf(positionHqTabbarInd);
   }
+  window.addEventListener("resize", function () {
+    var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    raf(positionHqTabbarInd);
+  });
   function buildMobileNav() {
     if (!hqTabbar) return;
     // ZERO-LEAK: 서버가 권한 필터 후 렌더한 #hqNav 버튼 중 hidden 이 아닌 것만 사용한다.
@@ -302,6 +328,7 @@
       return '<button type="button" class="hq-tabbar__btn" data-go-tab="' + esc(key) + '"><span>' + esc(lbl) + '</span></button>';
     }).join("");
     html += '<button type="button" class="hq-tabbar__btn hq-tabbar__more" id="hqMoreBtn" aria-controls="hqSide" aria-expanded="false"><span>메뉴</span></button>';
+    html += '<span class="hq-tabbar__ind" aria-hidden="true"></span>';
     hqTabbar.innerHTML = html;
     Array.prototype.forEach.call(hqTabbar.querySelectorAll("[data-go-tab]"), function (b) {
       b.addEventListener("click", function () { switchTab(b.getAttribute("data-go-tab")); });
@@ -409,11 +436,27 @@
 
       if (!s) {
         html += '<div class="callout callout-gold" style="margin-bottom: 16px;"><strong>명부에 연결된 인원이 없습니다.</strong> — ' +
-          '먼저 <a href="#enlistments" id="myGoEnlist">전입 신청</a>을 하거나 관리자에게 계정 연결을 요청하세요.</div>';
+          '관리자에게 계정 연결을 요청하거나 <a href="/register">전입 신청 페이지</a>를 이용하세요.</div>';
         root.innerHTML = html;
-        var go = $("myGoEnlist");
-        if (go) go.addEventListener("click", function (ev) { ev.preventDefault(); switchTab("enlistments"); });
         return;
+      }
+
+      // 최신 전입 신청 상태 배너 (대기/반려/수리)
+      var enlList = s.enlistments || [];
+      var latestEnl = enlList[0] || null;
+      if (latestEnl) {
+        var enlPath = [latestEnl.desired_top_unit_name, latestEnl.desired_battalion, latestEnl.desired_company].filter(Boolean).join(" · ");
+        var enlTail = [latestEnl.desired_position_name, latestEnl.desired_rank].filter(Boolean).join(" · ");
+        if (latestEnl.status === "pending") {
+          html += '<div class="callout callout-gold enl-status-banner" style="margin-bottom: 16px;"><strong>전입 승인 대기 중</strong> — ' +
+            esc(enlPath || "부대") + (enlTail ? " · " + esc(enlTail) : "") +
+            (latestEnl.approver_label ? '<br><span class="small muted">승인권자: ' + esc(latestEnl.approver_label) + "</span>" : "") +
+            '<br><span class="small muted">소속 본부 승인권자가 승인하면 명부에 정식 편입됩니다. 결과는 Discord DM으로 안내됩니다.</span></div>';
+        } else if (latestEnl.status === "rejected") {
+          html += '<div class="callout callout-danger enl-status-banner" style="margin-bottom: 16px;"><strong>전입 신청이 반려되었습니다.</strong>' +
+            (latestEnl.review_note ? " — " + esc(latestEnl.review_note) : "") +
+            '<br><span class="small muted">문의: 소속 본부 승인권자 · 결과는 Discord DM으로도 안내됩니다.</span></div>';
+        }
       }
 
       var p = s.points;
@@ -429,7 +472,6 @@
         '<div class="stat accent-navy"><div class="stat-label">이번 기간 진급 단계</div><div class="stat-value">' + s.period.steps_used + "<small>/ " + s.period.max_steps + '단계</small></div><div class="stat-sub">' + esc(s.period.period_id) + "</div></div>" +
         "</div>" +
         '<div class="btn-row" style="margin-top: 14px;">' +
-        '<button class="btn btn-sm btn-outline" type="button" data-go="enlistments">전입 신청</button>' +
         '<button class="btn btn-sm btn-outline" type="button" data-go="leaves">휴가·전출 신청</button>' +
         '<button class="btn btn-sm btn-outline" type="button" data-go="promotions">진급 신청</button>' +
         "</div></div>";
@@ -451,8 +493,9 @@
           esc(x.type) + " · " + esc(x.start_date) + (x.end_date ? " ~ " + esc(x.end_date) : "") + "</span>" + A.statusChip(x.status) + "</div>";
       }, "휴가·전출 기록이 없습니다.");
       html += listBlock("전입 신청 기록", s.enlistments, function (x) {
+        var enlPath = [x.desired_top_unit_name, x.desired_battalion, x.desired_company].filter(Boolean).join(" · ") || x.desired_unit_name || "부대";
         return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
-          (x.desired_unit_name ? esc(x.desired_unit_name) : "부대") + " · " + (x.desired_position_name ? esc(x.desired_position_name) : "") + " · " + esc(x.desired_rank || "") + "</span>" + A.statusChip(x.status) + "</div>";
+          esc(enlPath) + (x.desired_position_name ? " · " + esc(x.desired_position_name) : "") + (x.desired_rank ? " · " + esc(x.desired_rank) : "") + "</span>" + A.statusChip(x.status) + "</div>";
       }, "전입 신청 기록이 없습니다.");
       html += listBlock("포인트 기록", s.points_ledger, function (x) {
         return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>' +
@@ -525,50 +568,87 @@
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // 전입
+  // 전입 심사 (enlistment.review 승인 권한자 전용 — 신청 폼 없이 들어온 신청 목록만)
   // ══════════════════════════════════════════════════════════════════
-  function prefillEnlistForm() {
-    if ($("enlistName") && !$("enlistName").value) $("enlistName").value = me.display_name || "";
-    if ($("enlistHandle") && !$("enlistHandle").value && me.username && !me.is_demo) $("enlistHandle").value = me.username;
-  }
+  var ENL_FILTERS = { all: "전체", pending: "대기", approved: "승인", rejected: "반려" };
 
   function loadEnlistments() {
     return A.api("/api/hq/enlistments").then(function (data) {
-      $("enlistListInfo").textContent = "총 " + data.total + "건" + (data.can_review ? " · 소속 본부 승인권자만 승인/반려 가능" : " · 승인은 소속 본부 승인권자");
-      var tbody = $("enlistTable");
-      if (!data.items.length) {
-        tbody.innerHTML = '<tr><td colspan="12" class="muted">전입 신청 기록이 없습니다.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = data.items.map(function (x) {
-        var actions = "";
-        if (x.status === "pending") {
-          if (x.can_review) {
-            actions = '<div class="row-actions"><input type="text" data-note="' + x.id + '" placeholder="처리 메모(선택)">' +
-              '<button class="btn btn-sm btn-ok" data-approve="' + x.id + '" data-name="' + esc(x.applicant_name) + '">승인</button>' +
-              '<button class="btn btn-sm btn-danger" data-reject="' + x.id + '" data-name="' + esc(x.applicant_name) + '">반려</button></div>';
-          } else {
-            actions = '<span class="small muted"' + (x.approver_reason ? ' title="' + esc(x.approver_reason) + '"' : "") + '>소속 본부 대기</span>';
-          }
-        } else {
-          actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
-        }
-        return "<tr data-row=\"" + x.id + "\"><td>" + x.id + "</td><td><strong>" + esc(x.applicant_name) + "</strong>" +
-          (x.discord_handle ? '<div class="small muted">@' + esc(x.discord_handle) + "</div>" : "") + "</td>" +
-          "<td>" + esc(x.desired_top_unit_name || x.desired_unit_name || "—") + "</td>" +
-          "<td>" + esc(x.desired_battalion || "—") + "</td>" +
-          "<td>" + esc(x.desired_company || "—") + "</td>" +
-          "<td>" + esc(x.desired_position_name || "—") + "</td>" +
-          "<td>" + esc(x.desired_rank || "—") + "</td><td>" + esc(x.note || "—") + "</td>" +
-          "<td>" + A.statusChip(x.status) + "</td>" +
-          '<td><span class="chip"' + (x.approver_reason ? ' title="' + esc(x.approver_reason) + '"' : "") + ">" + esc(x.approver_label || "—") + "</span></td>" +
-          '<td class="small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
-      }).join("");
-      bindEnlistActions(tbody);
+      state.enlistData = data;
+      renderEnlistments();
     }).catch(function (err) {
-      $("enlistTable").innerHTML = '<tr><td colspan="12" class="muted">' + esc(err.message) + "</td></tr>";
+      if ($("enlistTable")) $("enlistTable").innerHTML = '<tr><td colspan="12" class="muted">' + esc(err.message) + "</td></tr>";
     });
   }
+
+  function renderEnlistments() {
+    var data = state.enlistData;
+    var tbody = $("enlistTable");
+    if (!data || !tbody) return;
+    var items = data.items || [];
+    var filter = state.enlistFilter || "all";
+    Array.prototype.forEach.call(document.querySelectorAll("#enlFilterTabs [data-enl-filter]"), function (b) {
+      var key = b.getAttribute("data-enl-filter");
+      var countEl = b.querySelector("[data-enl-count]");
+      if (countEl) countEl.textContent = key === "all" ? items.length : items.filter(function (x) { return x.status === key; }).length;
+      var on = key === filter;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    var rows = filter === "all" ? items : items.filter(function (x) { return x.status === filter; });
+    if ($("enlistListInfo")) {
+      $("enlistListInfo").textContent = "전체 " + items.length + "건" +
+        (filter !== "all" ? " · " + (ENL_FILTERS[filter] || filter) + " " + rows.length + "건" : "") +
+        (data.can_review ? " · 소속 본부 승인권자만 승인/반려 가능" : " · 소속 본부 승인권자만 승인/반려 가능");
+    }
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="12"><div class="empty enl-empty"><strong>' +
+        (filter === "all" ? "아직 들어온 전입 신청이 없습니다." : (ENL_FILTERS[filter] || filter) + " 상태의 전입 신청이 없습니다.") +
+        "</strong><span>신규 입대자가 Discord 로그인 직후 전입 신청 페이지에서 제출하면 이 목록에 바로 나타납니다.</span></div></td></tr>";
+      return;
+    }
+    tbody.innerHTML = rows.map(function (x) {
+      var actions = "";
+      if (x.status === "pending") {
+        if (x.can_review) {
+          actions = '<div class="row-actions"><input type="text" data-note="' + x.id + '" placeholder="처리 메모(선택)">' +
+            '<button class="btn btn-sm btn-ok" data-approve="' + x.id + '" data-name="' + esc(x.applicant_name) + '">승인</button>' +
+            '<button class="btn btn-sm btn-danger" data-reject="' + x.id + '" data-name="' + esc(x.applicant_name) + '">반려</button></div>';
+        } else {
+          actions = '<span class="small muted"' + (x.approver_reason ? ' title="' + esc(x.approver_reason) + '"' : "") + '>소속 본부 대기</span>';
+        }
+      } else {
+        actions = '<span class="small muted">' + esc(x.reviewed_by || "") + " · " + esc(x.reviewed_at_kst || "") + (x.review_note ? "<br>" + esc(x.review_note) : "") + "</span>";
+      }
+      return "<tr data-row=\"" + x.id + "\"><td>" + x.id + "</td><td><strong>" + esc(x.applicant_name) + "</strong>" +
+        (x.discord_handle ? '<div class="small muted">@' + esc(x.discord_handle) + "</div>" : "") + "</td>" +
+        "<td>" + esc(x.desired_top_unit_name || x.desired_unit_name || "—") + "</td>" +
+        "<td>" + esc(x.desired_battalion || "—") + "</td>" +
+        "<td>" + esc(x.desired_company || "—") + "</td>" +
+        "<td>" + esc(x.desired_position_name || "—") + "</td>" +
+        "<td>" + esc(x.desired_rank || "—") + "</td><td>" + esc(x.note || "—") + "</td>" +
+        "<td>" + A.statusChip(x.status) + "</td>" +
+        '<td><span class="chip approver-chip"' + (x.approver_reason ? ' title="' + esc(x.approver_reason) + '"' : "") + ">" + esc(x.approver_label || "—") + "</span></td>" +
+        '<td class="small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
+    }).join("");
+    bindEnlistActions(tbody);
+  }
+
+  (function bindEnlistFilter() {
+    var box = $("enlFilterTabs");
+    if (!box) return;
+    box.addEventListener("click", function (ev) {
+      var el = ev.target;
+      var btn = null;
+      while (el && el !== box) {
+        if (el.getAttribute && el.getAttribute("data-enl-filter")) { btn = el; break; }
+        el = el.parentNode;
+      }
+      if (!btn) return;
+      state.enlistFilter = btn.getAttribute("data-enl-filter") || "all";
+      if (state.enlistData) renderEnlistments();
+    });
+  })();
 
   function bindEnlistActions(tbody) {
     Array.prototype.forEach.call(tbody.querySelectorAll("[data-approve]"), function (btn) {
@@ -598,35 +678,6 @@
       });
     });
   }
-
-  on("enlistForm", "submit", function (ev) {
-    ev.preventDefault();
-    var sel = state.enlistHierarchy ? state.enlistHierarchy.selection() : null;
-    if (!sel || !sel.top_unit_id) return A.toast("부대(보직군)를 선택하세요.", "error");
-    if (sel.has_children && !sel.battalion) return A.toast("대대를 선택하세요.", "error");
-    if (!sel.unit_id) return A.toast("부대·중대를 선택하세요.", "error");
-    if (!sel.position_id) return A.toast("배치 보직을 선택하세요.", "error");
-    var payload = {
-      applicant_name: $("enlistName").value.trim() || null,
-      discord_handle: $("enlistHandle").value.trim() || null,
-      desired_unit_id: sel.unit_id,
-      battalion: sel.battalion,
-      company: sel.company,
-      desired_position_id: sel.position_id,
-      desired_rank: $("enlistRank").value || sel.rank || "이병",
-      note: $("enlistNote").value.trim() || null
-    };
-    var btn = $("enlistSubmit");
-    btn.disabled = true;
-    A.api("/api/hq/enlistments", { method: "POST", body: payload }).then(function () {
-      btn.disabled = false;
-      if (Fx) Fx.play("point");
-      A.toast("전입 신청을 접수했습니다. 소속 본부 승인권자의 승인을 기다려 주세요.", "ok");
-      $("enlistNote").value = "";
-      loadEnlistments(); loadSummary();
-      ensureSelf(true).catch(function () {});
-    }).catch(function (err) { btn.disabled = false; handleErr(err); });
-  });
 
   // ══════════════════════════════════════════════════════════════════
   // 진급
@@ -940,6 +991,7 @@
   function openMemberModal(memberId) {
     var modal = $("memberModal");
     var body = $("memberModalBody");
+    modal.classList.remove("is-closing");
     modal.hidden = false;
     document.body.style.overflow = "hidden";
     body.innerHTML = '<div class="empty"><strong>불러오는 중…</strong></div>';
@@ -951,8 +1003,10 @@
   }
   function closeMemberModal() {
     var mm = $("memberModal");
-    if (mm) mm.hidden = true;
-    document.body.style.overflow = "";
+    if (!mm || mm.hidden) return;
+    var close = function () { document.body.style.overflow = ""; };
+    if (Fx && Fx.hideOverlay) Fx.hideOverlay(mm, close);
+    else { mm.hidden = true; close(); }
   }
   on("memberModalClose", "click", closeMemberModal);
   on("memberModal", "click", function (ev) { if (ev.target === $("memberModal")) closeMemberModal(); });
@@ -1542,6 +1596,7 @@
   function openPwModal() {
     var modal = $("pwModal");
     if (!modal) return;
+    modal.classList.remove("is-closing");
     modal.hidden = false;
     document.body.style.overflow = "hidden";
     if ($("pwCurrent")) $("pwCurrent").value = "";
@@ -1552,8 +1607,10 @@
   }
   function closePwModal() {
     var modal = $("pwModal");
-    if (modal) modal.hidden = true;
-    document.body.style.overflow = "";
+    if (!modal || modal.hidden) return;
+    var close = function () { document.body.style.overflow = ""; };
+    if (Fx && Fx.hideOverlay) Fx.hideOverlay(modal, close);
+    else { modal.hidden = true; close(); }
   }
   on("pwOpenBtn", "click", openPwModal);
   on("pwOpenBtnTop", "click", openPwModal);
@@ -1616,13 +1673,15 @@
       p.hidden = p.id !== "panel-" + startTab;
     });
     var startPanel = $("panel-" + startTab);
-    if (startPanel) { startPanel.classList.add("fx-panel-in"); }
+    if (startPanel && !(Fx && Fx.reduceMotion && Fx.reduceMotion())) {
+      startPanel.classList.add("fx-panel-in");
+      setTimeout(function () { startPanel.classList.remove("fx-panel-in"); }, 650);
+    }
+    moveNavIndicator();
+    setTimeout(moveNavIndicator, 80);
     syncMobileNav(startTab);
     loadSummary();
-    if (startTab === "overview") {
-      var ov = $("panel-overview");
-      if (ov) { ov.classList.add("fx-page-in"); }
-    } else {
+    if (startTab !== "overview") {
       loadTab(startTab);
     }
   }).catch(handleErr);

@@ -13,14 +13,15 @@ CONSENT_VERSION = "2.1"
 
 # /hq 대시보드 — 5단계 역할별로 렌더링할 탭(Tab) 목록.
 # 권한 없는 탭은 HTML 자체에서 렌더링하지 않는다 (ZERO-LEAK UI).
-#   member        : 내 정보 + 본인 신청(전입·진급·휴가·전출)
+#   member        : 내 정보 + 본인 신청(진급·휴가·전출) — 전입 신청은 Discord 로그인 직후 /register 에서 1회 제출
 #   hr            : + 포인트 관리 · 인원 명부 · 진급 검토
 #   company_cmd   : + 전입 심사 · 휴가 관리 · 소속 중대 보직 · 중대 공지 · 상벌 추천
 #   battalion_cmd : + 전출 승인 · 진급 최종 승인 · 중대장 임명/보직 · 제명 관리 · 상벌 심의 · 공지 관리
 #   admin         : 전체 (역할·권한 · 사용자 계정 · 감사 로그 · 접속 기록 포함)
+# 'enlistments'(전입 심사) 탭은 승인 권한(enlistment.review)을 가진 티어(company_cmd·battalion_cmd·admin)에만 노출한다.
 TIER_TABS: dict[str, list[str]] = {
-    "member": ["myinfo", "enlistments", "promotions", "leaves"],
-    "hr": ["myinfo", "enlistments", "promotions", "leaves", "points", "members"],
+    "member": ["myinfo", "promotions", "leaves"],
+    "hr": ["myinfo", "promotions", "leaves", "points", "members"],
     "company_cmd": ["myinfo", "enlistments", "promotions", "leaves", "members", "recommendations", "notices"],
     "battalion_cmd": ["myinfo", "enlistments", "promotions", "leaves", "members", "recommendations", "bans", "notices"],
     "admin": ["overview", "myinfo", "settlement", "enlistments", "promotions", "leaves", "members",
@@ -32,7 +33,7 @@ TAB_LABELS: dict[str, str] = {
     "overview": "개요",
     "myinfo": "내 정보",
     "settlement": "행정결산",
-    "enlistments": "전입 신청",
+    "enlistments": "전입 심사",
     "promotions": "진급 신청",
     "leaves": "휴가·전출 신청",
     "members": "인원 명부",
@@ -53,12 +54,12 @@ TAB_LABEL_OVERRIDES: dict[str, dict[str, str]] = {
                       "members": "중대장 임명·보직", "recommendations": "상벌 심의", "notices": "공지 관리"},
     "admin": {"enlistments": "전입 심사", "promotions": "진급 관리", "leaves": "휴가·전출 관리"},
 }
-# 탭별 서버 권한(capability) — 참고·방어용 (탭 렌더링 자체는 TIER_TABS 로 이미 제한)
+# 탭별 서버 권한(capability) — 탭 렌더링 자체를 이 권한으로도 한 번 더 제한한다 (ZERO-LEAK).
 TAB_PERMS: dict[str, str] = {
     "overview": "",
     "myinfo": "",
     "settlement": "settlement.view_all",
-    "enlistments": "enlistment.apply",
+    "enlistments": "enlistment.review",
     "promotions": "promotion.apply",
     "leaves": "leave.apply",
     "members": "roster.view",
@@ -74,15 +75,22 @@ TAB_PERMS: dict[str, str] = {
 
 
 def tabs_for(tier: str) -> list[dict]:
-    """해당 티어에 렌더링할 탭 목록 [{key, label, perm}] (서버 템플릿용)."""
+    """해당 티어에 렌더링할 탭 목록 [{key, label, perm}] (서버 템플릿용).
+
+    탭에 요구 권한(TAB_PERMS)이 있는데 해당 티어에 그 권한이 없으면 아예 내보내지 않는다.
+    예) 전입 심사(enlistments)는 enlistment.review 권한이 있는 company_cmd·battalion_cmd·admin 전용.
+    """
     keys = TIER_TABS.get(tier, TIER_TABS["member"])
     overrides = TAB_LABEL_OVERRIDES.get(tier, {})
     out = []
     for key in keys:
+        perm = TAB_PERMS.get(key, "")
+        if perm and not has_permission(tier, perm):
+            continue
         out.append({
             "key": key,
             "label": overrides.get(key, TAB_LABELS.get(key, key)),
-            "perm": TAB_PERMS.get(key, ""),
+            "perm": perm,
         })
     return out
 
@@ -107,7 +115,7 @@ TIER_LABELS = {
     "admin": "총관리자",
 }
 TIER_DESCRIPTIONS = {
-    "member": "본인 정보 조회 · 전입 신청 · 휴가·전출 신청 · 진급 신청",
+    "member": "본인 정보 조회 · 휴가·전출 신청 · 진급 신청 (가입·전입 신청은 Discord 로그인 직후 전입 신청 페이지에서)",
     "hr": "포인트 지급/차감(일일 200P 한도) · 포인트 내역 · 인원 명부 수정 · 진급 검토/추천",
     "company_cmd": "소속 중대 전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 중대 공지 작성 · 상벌 추천",
     "battalion_cmd": "중대장 권한 전체 + 소속 대대 전입 승인/반려 · 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 제명 등록/해제",

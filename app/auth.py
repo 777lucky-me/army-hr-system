@@ -117,6 +117,28 @@ def self_member_row(conn, user: dict):
     return None
 
 
+def has_pending_enlistment(conn, user: dict) -> bool:
+    """처리 대기 중인 전입 신청이 이미 제출되어 있는지."""
+    did = user.get("discord_id")
+    if not did:
+        return False
+    row = conn.execute(
+        "SELECT id FROM enlistments WHERE applicant_discord_id = ? AND status = 'pending'", (did,)
+    ).fetchone()
+    return row is not None
+
+
+def needs_enlistment_registration(conn, user: dict) -> bool:
+    """명부 미연결 + 대기 중 전입 신청도 없는 '완전 신규' Discord 로그인 사용자.
+
+    이런 사용자는 /hq 대신 곧바로 계층형 전입 신청 페이지(/register)로 안내한다.
+    전입 신청을 제출해 대기 중(pending)이거나 이미 명부에 연결된 사용자는 False.
+    """
+    if self_member_row(conn, user) is not None:
+        return False
+    return not has_pending_enlistment(conn, user)
+
+
 # ── Discord OAuth2 ───────────────────────────────────────────────────────
 def new_state() -> str:
     return secrets.token_urlsafe(24)
