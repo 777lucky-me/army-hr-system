@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
@@ -39,6 +40,50 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 PASSED = 0
 FAILED: list[str] = []
+
+# DATABASE_URL 이 설정되어 있으면 Postgres(Neon) 모드로 검증한다.
+# (테스트마다 격리된 스키마를 새로 만들어 실제 스키마·시드부터 전부 새로 시작한다)
+PG_DSN = (os.environ.get("DATABASE_URL") or "").strip()
+PG_MODE = bool(PG_DSN)
+PG_SCHEMA_PREFIX = ""
+PG_SCHEMAS: list[str] = []
+
+
+def pg_connect(dsn: str):
+    import psycopg2
+
+    return psycopg2.connect(dsn, connect_timeout=20)
+
+
+def pg_create_schema(schema: str) -> str:
+    """base DATABASE_URL 에 search_path 옵션을 붙여 격리된 스키마용 DSN 을 돌려준다."""
+    conn = pg_connect(PG_DSN)
+    try:
+        conn.autocommit = True
+        with conn.cursor() as cur:
+            cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+    finally:
+        conn.close()
+    PG_SCHEMAS.append(schema)
+    sep = "&" if "?" in PG_DSN else "?"
+    return PG_DSN + sep + "options=" + urllib.parse.quote(f"-csearch_path={schema}", safe="")
+
+
+def pg_drop_schemas() -> None:
+    """테스트용으로 만든 격리 스키마를 정리한다 (실제 스키마·데이터는 건드리지 않음)."""
+    if not PG_MODE or not PG_SCHEMAS:
+        return
+    try:
+        conn = pg_connect(PG_DSN)
+        try:
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                for schema in PG_SCHEMAS:
+                    cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        finally:
+            conn.close()
+    except Exception:
+        pass
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -109,10 +154,11 @@ def start_aux_server(tmpdir: Path, name: str, env_overrides: dict):
     db_path = tmpdir / f"{name}.db"
     env = os.environ.copy()
     for k in ["DEMO_MODE", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_LOGIN_ID",
-              "DISCORD_BOT_TOKEN", "SITE_URL", "DISCORD_DM_MOCK_FILE", "DISCORD_API_BASE"]:
+              "DISCORD_BOT_TOKEN", "SITE_URL", "DISCORD_DM_MOCK_FILE", "DISCORD_API_BASE", "DATABASE_URL"]:
         env.pop(k, None)
     env.update({
         "DB_PATH": str(db_path),
+        "DATABASE_URL": pg_create_schema(f"{PG_SCHEMA_PREFIX}_{name}") if PG_MODE else "",
         "SESSION_SECRET": "test-secret-key-for-smoke-test-0123456789",
         "DISCORD_CLIENT_ID": "",
         "DISCORD_CLIENT_SECRET": "",
@@ -162,14 +208,21 @@ def wait_dm_log(path: Path, count: int, timeout: float = 5.0) -> list[dict]:
 
 
 def main() -> int:
+    global PG_SCHEMA_PREFIX
     tmpdir = Path(tempfile.mkdtemp(prefix="army_hr_test_"))
     db_path = tmpdir / "test_army_hr.db"
     port = free_port()
     base = f"http://127.0.0.1:{port}"
 
+    main_dsn = ""
+    if PG_MODE:
+        PG_SCHEMA_PREFIX = f"army_hr_smoke_{os.getpid()}_{int(time.time()) % 1000000}"
+        main_dsn = pg_create_schema(PG_SCHEMA_PREFIX)
+
     env = os.environ.copy()
     env.update({
         "DB_PATH": str(db_path),
+        "DATABASE_URL": main_dsn,
         "DEMO_MODE": "true",
         "SESSION_SECRET": "test-secret-key-for-smoke-test-0123456789",
         "DISCORD_CLIENT_ID": "",
@@ -202,7 +255,10 @@ def main() -> int:
             log_file.flush()
             print("서버 기동 실패:\n" + log_path.read_text(encoding="utf-8")[-3000:])
             return 1
-        print(f"서버 기동 완료: {base}  (임시 DB: {db_path})")
+        if PG_MODE:
+            print(f"서버 기동 완료: {base}  (Postgres 모드 · 격리 스키마: {PG_SCHEMA_PREFIX})")
+        else:
+            print(f"서버 기동 완료: {base}  (임시 DB: {db_path})")
 
         # ══════════════════════════════════════════════════════════
         print("\n[1] 공개 페이지 · 공개 API (초기 시드 1명 · 19계급 · 24보직 · 3사단 군경 편제)")
@@ -354,11 +410,26 @@ def main() -> int:
               enl["total"] == 1 and enl["can_review"] is False and enl["items"][0]["id"] == soldier1_enl and enl["items"][0]["status"] == "pending"
               and enl["items"][0]["desired_unit_name"] == "1중대 1소대" and enl["items"][0]["desired_position_name"] == "군사경찰" and enl["items"][0]["desired_rank"] == "이병",
               json.dumps(enl["items"][:1], ensure_ascii=False)[:300])
-        con = sqlite3.connect(str(db_path))
-        con.row_factory = sqlite3.Row
-        urow = con.execute("SELECT * FROM users WHERE username='soldier1'").fetchone()
-        mrow = con.execute("SELECT * FROM members WHERE id=?", (soldier1_member_id,)).fetchone()
-        con.close()
+        if PG_MODE:
+            con = pg_connect(main_dsn)
+            try:
+                with con.cursor() as cur:
+                    cur.execute("SELECT * FROM users WHERE username='soldier1'")
+                    ucols = [c[0] for c in cur.description]
+                    uvals = cur.fetchone()
+                    urow = dict(zip(ucols, uvals)) if uvals else None
+                    cur.execute("SELECT * FROM members WHERE id=%s", (soldier1_member_id,))
+                    mcols = [c[0] for c in cur.description]
+                    mvals = cur.fetchone()
+                    mrow = dict(zip(mcols, mvals)) if mvals else None
+            finally:
+                con.close()
+        else:
+            con = sqlite3.connect(str(db_path))
+            con.row_factory = sqlite3.Row
+            urow = con.execute("SELECT * FROM users WHERE username='soldier1'").fetchone()
+            mrow = con.execute("SELECT * FROM members WHERE id=?", (soldier1_member_id,)).fetchone()
+            con.close()
         check("DB: 비밀번호는 PBKDF2 해시로만 저장 (원문 미보관)",
               urow is not None and urow["password_hash"].startswith("pbkdf2_sha256$200000$") and "pass1234" not in urow["password_hash"] and urow["auth_type"] == "local")
         check("DB: members 행 = 이병 · pending · rank '이병'", mrow is not None and mrow["rank"] == "이병" and mrow["status"] == "pending" and mrow["unit_id"] is None)
@@ -1427,8 +1498,133 @@ def main() -> int:
                 except Exception: pass
             lf4.close()
 
+        # ══════════════════════════════════════════════════════════
+        if PG_MODE:
+            print("\n[11] Postgres(Neon) 모드 — 영구 저장 · 서버 재시작 후 데이터 지속 · /api/public/overview 반영")
+            # 11-1. 재시작 전 공개 overview — 회원가입·전입 승인·포인트·진급 승인·휴가·전출·상벌·제명·티어 변경 반영
+            ov_pg = anon.get(base + "/api/public/overview", timeout=10).json()
+            st_pg = ov_pg.get("stats", {})
+            check("PG overview: 회원 6 · 재적 3 · 휴가 1 · 전출 1 · 제명 0",
+                  (st_pg.get("members"), st_pg.get("members_active"), st_pg.get("members_vacation"),
+                   st_pg.get("members_transferred"), st_pg.get("members_banned")) == (6, 3, 1, 1, 0), str(st_pg))
+            check("PG overview: 보직 충원 5/24 · 유효 제명 0 · 공개 공지 3",
+                  (st_pg.get("positions_filled"), st_pg.get("bans_active"), st_pg.get("notices")) == (5, 0, 3), str(st_pg))
+            check("PG overview: 계급 분포에 승인된 진급 반영 (상병 1 · 준장 1)",
+                  ov_pg.get("rank_distribution", {}).get("상병") == 1 and ov_pg.get("rank_distribution", {}).get("준장") == 1,
+                  str(ov_pg.get("rank_distribution")))
+
+            # 11-2. 서버 재시작 (연결 새로 맺기 — 같은 DATABASE_URL·같은 격리 스키마)
+            try:
+                proc.send_signal(signal.SIGTERM)
+                proc.wait(timeout=8)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            log_file.close()
+            port2 = free_port()
+            base_restart = f"http://127.0.0.1:{port2}"
+            env_restart = dict(env)
+            env_restart["DISCORD_REDIRECT_URI"] = f"{base_restart}/auth/discord/callback"
+            log_path2 = tmpdir / "server_restart.log"
+            log_file2 = open(log_path2, "w", encoding="utf-8")
+            proc2 = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port2)],
+                cwd=str(ROOT), env=env_restart, stdout=log_file2, stderr=subprocess.STDOUT,
+            )
+            restart_ok = wait_ready(base_restart, proc2)
+            check("PG 재시작: 서버 재기동 성공 (동일 DATABASE_URL 로 새 연결)",
+                  restart_ok, log_path2.read_text(encoding="utf-8")[-500:] if log_path2.exists() else "")
+            proc, base, log_file, log_path = proc2, base_restart, log_file2, log_path2
+            hz_pg = requests.get(base + "/healthz", timeout=10).json()
+            check("PG /healthz: db_backend=postgres · db_ok=true · status=ok",
+                  hz_pg.get("db_backend") == "postgres" and hz_pg.get("db_ok") is True and hz_pg.get("status") == "ok", str(hz_pg))
+
+            # 11-3. 재시작 후 재로그인 — 회원가입·전입 승인·포인트·진급 승인·휴가·상벌 데이터 지속
+            s_pg = requests.Session()
+            r = s_pg.post(base + "/api/auth/login", json={"login_id": "soldier1", "password": "pass1234"}, timeout=10)
+            check("PG 재시작 후: 회원가입 계정 로그인 → 200 · 김군경",
+                  r.status_code == 200 and r.json().get("user", {}).get("display_name") == "김군경", r.text[:200])
+            me_pg = s_pg.get(base + "/api/hq/me", timeout=10).json()
+            self_pg = me_pg.get("self") or {}
+            check("PG 재시작 후: 전입 승인·진급 승인·휴가 상태 지속 (1중대 1소대 · 군사경찰 · 상병 · vacation)",
+                  self_pg.get("rank") == "상병" and self_pg.get("status") == "vacation"
+                  and (self_pg.get("unit") or {}).get("slug") == "mp_1bn_1co_1pl"
+                  and (self_pg.get("position") or {}).get("name") == "군사경찰",
+                  json.dumps(self_pg, ensure_ascii=False)[:300])
+            pts_pg = self_pg.get("points") or {}
+            ledger_pg = self_pg.get("points_ledger") or []
+            check("PG 재시작 후: 포인트 원장 3건·잔액 170P 유지",
+                  pts_pg.get("total") == 170 and pts_pg.get("today_granted") == 200 and len(ledger_pg) == 3,
+                  json.dumps({"summary": pts_pg, "entries": len(ledger_pg)}, ensure_ascii=False))
+            promos_pg = self_pg.get("promotions") or []
+            leaves_pg = self_pg.get("leaves") or []
+            recs_pg = self_pg.get("recommendations") or []
+            enls_pg = self_pg.get("enlistments") or []
+            check("PG 재시작 후: 진급 승인 2건(일병·상병) · 기간 사용 2/2 유지",
+                  sum(1 for p in promos_pg if p.get("status") == "approved") == 2
+                  and (self_pg.get("period") or {}).get("steps_used") == 2,
+                  str([p.get("status") for p in promos_pg]))
+            check("PG 재시작 후: 전입 승인·휴가 승인·상벌 승인 기록 유지",
+                  any(e.get("status") == "approved" for e in enls_pg)
+                  and any(lv.get("status") == "approved" and lv.get("type") == "휴가" for lv in leaves_pg)
+                  and any(rc.get("status") == "approved" for rc in recs_pg),
+                  json.dumps({"enl": [e.get("status") for e in enls_pg], "lv": [lv.get("status") for lv in leaves_pg], "rec": [rc.get("status") for rc in recs_pg]}, ensure_ascii=False))
+
+            # 11-4. 총관리자로 전출·제명·상벌·티어 변경·명부 지속 확인
+            adm_pg = requests.Session()
+            r = adm_pg.post(base + "/auth/demo", json={"tier": "admin", "next": "/hq"}, timeout=10)
+            if r.status_code == 200 and "/consent" in r.json().get("redirect", ""):
+                adm_pg.post(base + "/api/consent", json={"agree": True}, timeout=10)
+            check("PG 재시작 후: 총관리자 로그인 → 200", r.status_code == 200, r.text[:200])
+            mos_pg = adm_pg.get(base + "/api/hq/members", timeout=10).json()
+            by_id = {m["id"]: m for m in mos_pg.get("items", [])}
+            m1_pg = by_id.get(soldier1_member_id, {})
+            hr_pg = by_id.get(hr_member_id, {})
+            s2_pg = by_id.get(soldier2_member_id, {})
+            check("PG 재시작 후: 명부 6명 유지 · 정인사 전출 · 박일병 전입 대기",
+                  mos_pg.get("total") == 6 and m1_pg.get("rank") == "상병" and m1_pg.get("status") == "vacation"
+                  and hr_pg.get("status") == "transferred" and s2_pg.get("status") == "pending",
+                  json.dumps({"total": mos_pg.get("total"), "hr": hr_pg.get("status"), "s2": s2_pg.get("status")}, ensure_ascii=False))
+            us_pg = adm_pg.get(base + "/api/hq/users", timeout=10).json()
+            tiers_pg = {u["username"]: u["tier"] for u in us_pg.get("items", [])}
+            check("PG 재시작 후: 티어 변경 유지 (hr1=hr · cc1=company_cmd · bc1=battalion_cmd)",
+                  tiers_pg.get("hr1") == "hr" and tiers_pg.get("cc1") == "company_cmd" and tiers_pg.get("bc1") == "battalion_cmd", str(tiers_pg))
+            lv_admin = adm_pg.get(base + "/api/hq/leaves", timeout=10).json()
+            lv_status = sorted((x.get("type"), x.get("status")) for x in lv_admin.get("items", []))
+            check("PG 재시작 후: 휴가 승인(휴가/approved) · 전출 승인(전출/approved) 기록 유지",
+                  ("휴가", "approved") in lv_status and ("전출", "approved") in lv_status, str(lv_status))
+            rec_admin = adm_pg.get(base + "/api/hq/recommendations", timeout=10).json()
+            rec_status = sorted(x.get("status") for x in rec_admin.get("items", []))
+            check("PG 재시작 후: 상벌 심의(승인 1 · 반려 1) 유지",
+                  rec_status.count("approved") == 1 and rec_status.count("rejected") == 1, str(rec_status))
+            ban_admin = adm_pg.get(base + "/api/hq/bans", timeout=10).json()
+            check("PG 재시작 후: 제명 기록 2건(모두 해제) 유지 · 유효 제명 0",
+                  ban_admin.get("total") == 2 and all(b.get("status") == "released" for b in ban_admin.get("items", []))
+                  and adm_pg.get(base + "/api/hq/summary", timeout=10).json().get("stats", {}).get("active_bans") == 0,
+                  json.dumps({"total": ban_admin.get("total"), "statuses": [b.get("status") for b in ban_admin.get("items", [])]}, ensure_ascii=False))
+
+            # 11-5. 재시작 후 새 쓰기 — 공지 INSERT(시퀀스 연속) → 공개 overview 반영 · 회원가입(시퀀스 연속)
+            r = adm_pg.post(base + "/api/hq/notices", json={"title": "재시작 후 공지", "body": "Postgres 영구 저장 확인", "category": "사단 공지", "published": True}, timeout=10)
+            nid_pg = (r.json().get("notice") or {}).get("id")
+            check("PG 재시작 후: 새 공지 INSERT → 200 · 시퀀스 연속 id (>=4)",
+                  r.status_code == 200 and isinstance(nid_pg, int) and nid_pg >= 4, r.text[:200])
+            ov2 = anon.get(base + "/api/public/overview", timeout=10).json()
+            check("PG 재시작 후: 새 공지가 /api/public/overview 에 반영 (공개 공지 4건 · 최신 목록)",
+                  ov2.get("stats", {}).get("notices") == 4
+                  and any(n.get("title") == "재시작 후 공지" for n in ov2.get("latest_notices", [])),
+                  str(ov2.get("stats", {}).get("notices")))
+            _, r = register(base, "postpg", "최포스트", "pass1234", 11, 20)
+            d_post = r.json() if r.status_code == 200 else {}
+            check("PG 재시작 후: 신규 회원가입 INSERT → 200 · 명부/전입 id 연속(> 6 / > 5)",
+                  r.status_code == 200 and d_post.get("member_id", 0) > 6 and d_post.get("enlistment_id", 0) > 5, r.text[:200])
+
         # 검증 후 정리 상태 확인
-        check("임시 DB 파일이 프로젝트 밖(temp)에 생성됨", db_path.exists() and str(db_path).startswith(str(tmpdir)))
+        if PG_MODE:
+            check("PG 모드: SQLite DB 파일 미생성 (DATABASE_URL 로 Postgres 사용 · db_backend=postgres)", not db_path.exists())
+        else:
+            check("임시 DB 파일이 프로젝트 밖(temp)에 생성됨", db_path.exists() and str(db_path).startswith(str(tmpdir)))
         check("프로젝트 폴더에 data/ DB 잔여물 없음", not (ROOT / "data").exists() or not list((ROOT / "data").glob("*.db")))
 
     finally:
@@ -1444,6 +1640,7 @@ def main() -> int:
         log_file.close()
         if proc.poll() is None:
             FAILED.append("서버 프로세스 종료 실패")
+        pg_drop_schemas()
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     print("\n" + "=" * 60)

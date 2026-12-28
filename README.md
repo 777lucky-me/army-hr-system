@@ -2,7 +2,7 @@
 
 > **제3보병사단 군사경찰단(3사단 군경)** 공식 편제 기반 육군 통합 인사행정 포털 — 독립 웹 풀소스
 >
-> Python **FastAPI** + **SQLite** + **Jinja2** · 외부 CDN 0 · 모션/사운드 내장 · 5단계 RBAC 서버단 강제 검증
+> Python **FastAPI** + **SQLite / PostgreSQL(Neon)** + **Jinja2** · 외부 CDN 0 · 모션/사운드 내장 · 5단계 RBAC 서버단 강제 검증
 
 > ⚠️ 이 사이트는 Roblox 커뮤니티 군사 RP를 위한 **비공식 인사행정 도구**이며, 실제 대한민국 국방부·육군과 무관합니다.
 
@@ -97,8 +97,8 @@ DISCORD_HR_ROLE_IDS=             # 인사과 (hr)
 
 | 호스팅 | 방법 |
 |---|---|
-| **Render** | 저장소에 `render.yaml` 포함 → New → Blueprint → Environment 값 입력 (필수 5 + 역할 4) · 디스크 `/var/data`(DB 영속) |
-| **Railway / Fly.io** | `Procfile` 그대로 인식 (`uvicorn app.main:app --host 0.0.0.0 --port $PORT`) · Volume 마운트 후 `DB_PATH=/data/army_hr.db` |
+| **Render** | 저장소에 `render.yaml` 포함 → New → Blueprint → Environment 값 입력 (필수 5 + 역할 4 + `DATABASE_URL`) · 영구 저장은 아래 **Neon Postgres** 권장(무료 플랜은 슬립 시 SQLite 초기화) |
+| **Railway / Fly.io** | `Procfile` 그대로 인식 (`uvicorn app.main:app --host 0.0.0.0 --port $PORT`) · Volume 마운트 후 `DB_PATH=/data/army_hr.db` (또는 `DATABASE_URL` 로 Neon) |
 | **VPS (Ubuntu)** | 아래 예시 |
 
 ```bash
@@ -126,7 +126,25 @@ sudo systemctl enable --now army-hr
 # proxy_pass http://127.0.0.1:8000;
 ```
 
-> HTTPS 도메인을 쓰면 `COOKIE_SECURE` 가 자동으로 `true` 가 됩니다. 첫 로그인 후 `/healthz` 로 상태 확인.
+> HTTPS 도메인을 쓰면 `COOKIE_SECURE` 가 자동으로 `true` 가 됩니다. 첫 로그인 후 `/healthz` 로 상태 확인 (`"db_backend": "sqlite"|"postgres"`, `"db_ok": true|false`).
+
+### 5) Neon Postgres 영구 저장 (`DATABASE_URL`) — Render 무료 플랜 슬립 대비
+
+Render 무료 인스턴스는 15분 idle 후 슬립(spin-down)되며 로컬 디스크의 SQLite 파일(`DB_PATH`)이 초기화됩니다.
+`DATABASE_URL` 환경변수를 설정하면 데이터를 **Neon Postgres**에 영구 저장합니다. **비워 두면 기존처럼 SQLite를 씁니다.**
+
+1. https://neon.tech → 프로젝트 생성 → **Connection string** 복사
+   - 예: `postgresql://<user>:<password>@<host>/<db>?sslmode=require`
+   - Render에서는 **pooler 호스트**(`ep-...-pooler.<region>.aws.neon.tech`) 사용을 권장합니다(서버리스 다중 연결 대비).
+   - Neon이 준 쿼리 파라미터(`sslmode`·`channel_binding` 등)는 **변환·제거하지 말고 그대로** 넣으세요(psycopg2/libpq가 그대로 사용).
+2. Render → 서비스 → **Environment** → `DATABASE_URL` 값에 연결 문자열 입력 (`render.yaml` 에 `sync: false` 로 등록되어 있어 평문·실제 URL은 저장소에 두지 않습니다).
+3. 저장 → 재배포. 첫 기동 시 `init_db()` 가 테이블·시드를 자동 생성합니다(여러 번 호출해도 안전).
+4. 확인: `GET /healthz` → `"db_backend": "postgres"`, `"db_ok": true`.
+5. 로컬 개발: `.env` 에 `DATABASE_URL=` (비움) → SQLite, 또는 Neon 연결 문자열 지정 → Postgres.
+
+> ⚠️ `DATABASE_URL` 실제 값은 `render.yaml`·`.env.example`·저장소·압축 파일 어디에도 적지 마세요.
+> `requirements.txt` 에 `psycopg2-binary` 가 포함되어 있습니다. 연결은 요청마다 connect/close(풀링 없음)이며 연결 타임아웃 20초로 Neon 콜드 스타트에 여유를 둡니다.
+> 앱 코드는 sqlite3 스타일 그대로 작성되어 있고, Postgres 모드에서는 `app/pg_compat.py` 가 `?`→`%s`, `INSERT OR IGNORE`→`ON CONFLICT DO NOTHING`, `LIKE`→`ILIKE`, `lastrowid`→`RETURNING id`, `SCHEMA` 의 `SERIAL`·FK 순서를 자동 변환합니다.
 
 ---
 
@@ -235,7 +253,16 @@ sudo systemctl enable --now army-hr
 python3 tests/smoke_test.py
 ```
 
-임시 SQLite DB로 uvicorn을 로컬 기동하여 **346개 항목**을 검증하고 종료 시 서버 프로세스·임시 DB를 정리합니다.
+임시 SQLite DB로 uvicorn을 로컬 기동하여 **439개 항목**을 검증하고 종료 시 서버 프로세스·임시 DB를 정리합니다.
+
+**Postgres(Neon) 모드 검증** — 같은 테스트가 `DATABASE_URL` 설정 시 Postgres로도 동작합니다(격리 스키마를 새로 만들어 테스트 후 정리 — 실제 스키마·데이터는 건드리지 않음):
+
+```bash
+DATABASE_URL="postgresql://<user>:<password>@<host>/<db>?sslmode=require" python3 tests/smoke_test.py
+```
+
+- Postgres 모드에서는 기존 439개 + **19개(재시작 지속성·`/api/public/overview` 반영·`/healthz db_backend`)** = **458개**를 검증합니다.
+- 서버를 종료·재기동(새 연결)한 뒤에도 회원가입·전입 승인·포인트·진급 승인·휴가·전출·상벌·제명·티어 변경 데이터가 유지되는지, 새 INSERT의 id 시퀀스가 연속인지 확인합니다.
 
 - 공개 페이지·공개 API (브랜딩, 19계급, 24보직, 3사단 군경 편제, 초기 시드 1명, 룩업, 제명)
 - **자체 회원가입**(5계정 생성 · 비밀번호 PBKDF2 해시 저장 확인 · 이병·member · 전입 자동 등록) + **자체 로그인** + DEMO 총관리자 + 약관 동의 + 세션 쿠키 + CSRF Origin
@@ -255,16 +282,17 @@ python3 tests/smoke_test.py
 army-hr-v2/
 ├─ app/
 │  ├─ main.py            # FastAPI 진입점 (세션 쿠키 army_hr_session · CSRF Origin 가드)
-│  ├─ config.py          # .env 로더 · 4개 DISCORD_*_ROLE_IDS
+│  ├─ config.py          # .env 로더 · 4개 DISCORD_*_ROLE_IDS · DATABASE_URL(db_backend)
 │  ├─ seed_data.py       # 대한민국 육군 편제 21 · 보직 24 · 19계급 · 초기 시드 1명(玄雪) · 공지
 │  ├─ rules.py           # 19계급 사다리 · 5단계 RBAC 매트릭스 · 200P · 2단계 · 결산
-│  ├─ db.py              # SQLite 스키마 + 시드 + 역할 매핑 동기화
+│  ├─ db.py              # DB 연결(SQLite/Postgres 분기) + 스키마 + 시드 + 역할 매핑 동기화
+│  ├─ pg_compat.py       # Postgres(Neon) psycopg2 → sqlite3 스타일 호환 래퍼 (?→%s · RETURNING id · ILIKE · SERIAL 스키마 변환)
 │  ├─ auth.py            # Discord OAuth2 · PBKDF2 해시 · 티어 판정 · require_perm · DEMO 총관리자
 │  ├─ repo.py            # 직렬화 · 조직도 · 보직 현황 · 로그
 │  ├─ routes_public.py   # /api/public/*
 │  ├─ routes_auth.py     # /auth/* · /api/consent
 │  ├─ routes_hq.py       # /api/hq/* (RBAC)
-│  └─ routes_pages.py    # HTML 화면 라우트
+│  ├─ routes_pages.py    # HTML 화면 라우트 · /healthz (db_backend · db_ok)
 ├─ templates/            # base · index · news · guide · org · unit · lookup · login · register · consent · terms · hq
 ├─ static/
 │  ├─ css/style.css      # 라이트/다크 · 반응형 · 모션(@keyframes) · 계급장/보직/티어 뱃지
@@ -280,6 +308,9 @@ army-hr-v2/
 ## 🗄️ DB 테이블
 
 `units` · `positions` · `members` · `notices` · `points_ledger` · `promotions` · `leaves` · **`enlistments`** · **`recommendations`** · `bans` · `audit_logs` · `users` · `login_logs` · **`role_mappings`** · `meta`
+
+- 저장소: `DATABASE_URL` 이 있으면 **PostgreSQL(Neon)**, 없으면 **SQLite(`DB_PATH`)** — 테이블 구조·동작 동일
+- Postgres 모드에서 `AUTOINCREMENT` 테이블은 `SERIAL PRIMARY KEY` 로 생성되며, 시드 후 시퀀스를 `MAX(id)+1` 로 동기화합니다.
 
 ## 🤖 디스코드 봇 개인 DM 알림 (varok.io 스타일 임베드)
 
@@ -313,6 +344,7 @@ army-hr-v2/
 - [ ] `DISCORD_OWNER_ID` 본인 디스코드 ID
 - [ ] Discord Developer Portal Redirect URL에 운영 도메인 등록
 - [ ] `DISCORD_ADMIN_ROLE_IDS` · `DISCORD_BATTALION_CMD_ROLE_IDS` · `DISCORD_COMPANY_CMD_ROLE_IDS` · `DISCORD_HR_ROLE_IDS` 입력 (또는 [역할·권한] 화면에서 저장)
-- [ ] `.env` 는 절대 커밋·압축 배포 금지
+- [ ] `DATABASE_URL` 입력 (Neon 연결 문자열 — Render Environment, `sync:false`; 비우면 SQLite) → `/healthz` 의 `db_backend`·`db_ok` 확인
+- [ ] `.env` 는 절대 커밋·압축 배포 금지 (실제 DB 연결 문자열·비밀번호 포함)
 - [ ] 봇/앱을 서버에 연동해 `guilds.members.read`로 역할 확인
-- [ ] DB 파일(`DB_PATH`) 백업 및 영속 디스크 마운트
+- [ ] SQLite 사용 시 DB 파일(`DB_PATH`) 백업 및 영속 디스크 마운트

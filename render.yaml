@@ -14,6 +14,12 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /healthz
     envVars:
+      # ── 영구 저장소 — Neon Postgres (선택) ──
+      # Neon 연결 문자열(postgresql://...?sslmode=require)을 Render Environment 에서 직접 입력합니다.
+      # 비워 두면 기존 SQLite(DB_PATH) 를 쓰며, 무료 플랜은 슬립 시 SQLite 파일이 초기화됩니다.
+      # 연결 문자열은 절대 평문·실제 URL 로 이 파일에 적지 않습니다.
+      - key: DATABASE_URL
+        sync: false
       - key: DB_PATH
         value: data/army_hr.db
       - key: DEMO_MODE

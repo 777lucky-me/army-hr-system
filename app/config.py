@@ -39,6 +39,14 @@ def _load_dotenv(path: Path) -> None:
 
 _load_dotenv(BASE_DIR / ".env")
 
+# 초기 총관리자 로컬 계정(玄雪 · ggcro101) 로그인용 PBKDF2 해시.
+# ADMIN_PASSWORD_HASH(명시) · ADMIN_PASSWORD(평문 환경변수) 둘 다 없을 때만 폴백으로 쓴다.
+# (평문 비밀번호는 코드·저장소·render.yaml 어디에도 두지 않는다.)
+DEFAULT_ADMIN_PASSWORD_HASH = (
+    "pbkdf2_sha256$200000$02ce0fbfab5fac7622fbd2b08a0f5a59$"
+    "863728da5042ceb47b178e3137977fc097a9c7a2ce9f8c50164b1d633b6f21b2"
+)
+
 
 def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
@@ -81,6 +89,13 @@ class Settings:
             path = BASE_DIR / path
         self.DB_PATH = str(path)
 
+        # ── 영구 저장소 — Neon Postgres (선택) ──
+        # DATABASE_URL 이 비어 있지 않으면 Postgres(Neon) 를 쓰고, 비어 있으면 기존 SQLite(DB_PATH) 를 쓴다.
+        # Render 무료 플랜은 슬립(spin-down) 시 로컬 SQLite 파일이 사라지므로 영구 보존에는 Neon 연결 문자열을 쓴다.
+        # 실제 연결 문자열은 render.yaml·저장소에 평문으로 적지 않고 Render Environment 에서만 입력한다.
+        #   예: postgresql://<user>:<password>@<host>/<db>?sslmode=require
+        self.DATABASE_URL = _env("DATABASE_URL", "")
+
         # ── 5단계 역할 티어 ↔ 디스코드 길드 역할 ID 매핑 ──
         self.DISCORD_ADMIN_ROLE_IDS = _id_list("DISCORD_ADMIN_ROLE_IDS")
         self.DISCORD_BATTALION_CMD_ROLE_IDS = _id_list("DISCORD_BATTALION_CMD_ROLE_IDS")
@@ -98,17 +113,20 @@ class Settings:
         #   ADMIN_PASSWORD_HASH  : 선택 — 미리 만든 PBKDF2 해시(pbkdf2_sha256$iter$salt$hash)로 직접 지정
         self.ADMIN_LOGIN_ID = _env("ADMIN_LOGIN_ID", "ggcro101") or "ggcro101"
         self.ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or ""
-        # 주의: 기본 해시를 하드코딩하면 ADMIN_PASSWORD 가 항상 무시되고 미설정 시 계정이 잠기지 않는다.
-        #       해시는 명시적으로 환경변수로 넣을 때만 사용한다.
-        self.ADMIN_PASSWORD_HASH = _env(
-            "ADMIN_PASSWORD_HASH",
-            "pbkdf2_sha256$200000$02ce0fbfab5fac7622fbd2b08a0f5a59$863728da5042ceb47b178e3137977fc097a9c7a2ce9f8c50164b1d633b6f21b2",
-        )
+        # 우선순위: ADMIN_PASSWORD_HASH(명시) > ADMIN_PASSWORD(평문 → 해시 저장) > 초기 기본 해시(DEFAULT_ADMIN_PASSWORD_HASH).
+        # ADMIN_PASSWORD 가 설정돼 있으면 기본 해시가 이를 가리지 않도록, 명시 여부를 따로 보관한다.
+        self.ADMIN_PASSWORD_HASH_EXPLICIT = _env("ADMIN_PASSWORD_HASH")
+        self.ADMIN_PASSWORD_HASH = self.ADMIN_PASSWORD_HASH_EXPLICIT or DEFAULT_ADMIN_PASSWORD_HASH
 
         cookie_secure = _env_bool("COOKIE_SECURE", None)
         if cookie_secure is None:
             cookie_secure = self.DISCORD_REDIRECT_URI.startswith("https://")
         self.COOKIE_SECURE = bool(cookie_secure)
+
+    @property
+    def db_backend(self) -> str:
+        """DATABASE_URL 이 설정되면 postgres, 비어 있으면 sqlite."""
+        return "postgres" if self.DATABASE_URL else "sqlite"
 
     @property
     def oauth_ready(self) -> bool:

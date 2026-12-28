@@ -128,5 +128,15 @@ def page_hq(request: Request, user: dict | None = Depends(auth.get_optional_user
 
 @router.get("/healthz")
 def healthz():
+    # 배포 검증용 가벼운 DB 확인 (Postgres/Neon 이면 db_backend=postgres · 연결되면 db_ok=true)
+    db_ok = True
+    try:
+        from .db import db as _db
+
+        with _db() as conn:
+            conn.execute("SELECT 1").fetchone()
+    except Exception:
+        db_ok = False
     return JSONResponse({"status": "ok", "demo_mode": settings.DEMO_MODE, "oauth_ready": settings.oauth_ready,
-                         "bot_notify_ready": bool(settings.DISCORD_BOT_TOKEN), "app": "army-hr-v2"})
+                         "bot_notify_ready": bool(settings.DISCORD_BOT_TOKEN), "app": "army-hr-v2",
+                         "db_backend": settings.db_backend, "db_ok": db_ok})

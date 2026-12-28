@@ -1,4 +1,8 @@
-"""SQLite 연결·스키마·초기 시드 (v2)."""
+"""DB 연결·스키마·초기 시드 (v2).
+
+DATABASE_URL 이 설정되면 PostgreSQL(Neon) — app.pg_compat 래퍼로 sqlite3 스타일 그대로 사용,
+비어 있으면 기존처럼 SQLite(DB_PATH) 를 쓴다.
+"""
 from __future__ import annotations
 
 import sqlite3
@@ -218,7 +222,16 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 
-def connect() -> sqlite3.Connection:
+def is_postgres() -> bool:
+    return settings.db_backend == "postgres"
+
+
+def connect():
+    """DB 연결 — DATABASE_URL 이 있으면 Postgres(pg_compat 래퍼), 없으면 SQLite."""
+    if is_postgres():
+        from . import pg_compat
+
+        return pg_compat.connect(settings.DATABASE_URL)
     conn = sqlite3.connect(settings.DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -240,7 +253,8 @@ def db():
 
 def init_db() -> None:
     """스키마 생성 + 최초 1회 시드 + 환경변수 역할 매핑 동기화."""
-    Path(settings.DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+    if not is_postgres():
+        Path(settings.DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = connect()
     try:
         conn.executescript(SCHEMA)
@@ -254,22 +268,34 @@ def init_db() -> None:
             )
         _sync_env_role_mappings(conn)
         _sync_admin_account(conn)
+        if is_postgres():
+            # 명시적 id 시드 후 SERIAL 시퀀스를 MAX(id)+1 로 맞춘다(새 INSERT id 충돌 방지).
+            from . import pg_compat
+
+            pg_compat.sync_sequences(conn)
         conn.commit()
     finally:
         conn.close()
 
 
-def _sync_admin_account(conn: sqlite3.Connection) -> None:
+def _env_admin_hash_explicit() -> str:
+    """환경변수 ADMIN_PASSWORD_HASH 로 명시 지정한 해시(기본 해시 폴백과 구분)."""
+    return getattr(settings, "ADMIN_PASSWORD_HASH_EXPLICIT", "") or ""
+
+
+def _sync_admin_account(conn) -> None:
     """총관리자 전용 로컬 계정(玄雪 · j.fxz)을 환경변수 설정으로 생성·동기화한다.
 
     · ADMIN_LOGIN_ID (기본 ggcro101) / ADMIN_PASSWORD / ADMIN_PASSWORD_HASH
     · member 玄雪 계정(id=1)에 연결된 admin 티어 로컬 계정, 약관 동의 자동 완료
     · 비밀번호 평문은 절대 코드에 저장하지 않으며, 해시(pbkdf2_sha256$)만 DB에 저장
-    · 둘 다 없으면 계정은 잠긴(비밀번호 없음) 상태로 두고 경고만 출력 — 누구도 빈 비번으로 못 들어감
+    · 우선순위: ADMIN_PASSWORD_HASH(명시) > ADMIN_PASSWORD > 초기 기본 해시(DEFAULT_ADMIN_PASSWORD_HASH)
+      (환경변수 둘 다 없으면 저장된 해시가 있을 때 유지하고, 없을 때만 기본 해시로 폴백 + 경고)
     """
     login_id = (settings.ADMIN_LOGIN_ID or "ggcro101").strip()
     env_pw = settings.ADMIN_PASSWORD or ""
-    env_hash = (settings.ADMIN_PASSWORD_HASH or "").strip()
+    explicit_hash = (_env_admin_hash_explicit() or "").strip()
+    fallback_hash = (settings.ADMIN_PASSWORD_HASH or "").strip()
 
     member = conn.execute(
         "SELECT id FROM members WHERE discord_handle = 'j.fxz' OR display_name LIKE '玄雪%' ORDER BY id LIMIT 1"
@@ -286,9 +312,9 @@ def _sync_admin_account(conn: sqlite3.Connection) -> None:
     prev_fp = fp_row["value"] if fp_row is not None else None
     new_fp: str | None = None
 
-    if env_hash:
-        if passwords.is_valid_hash(env_hash):
-            desired_hash = env_hash
+    if explicit_hash:
+        if passwords.is_valid_hash(explicit_hash):
+            desired_hash = explicit_hash
         else:
             print("[army-hr] 경고: ADMIN_PASSWORD_HASH 형식이 올바르지 않습니다 "
                   "(pbkdf2_sha256$iter$salt$hash 형식이어야 함) — 무시합니다.", file=sys.stderr)
@@ -301,10 +327,13 @@ def _sync_admin_account(conn: sqlite3.Connection) -> None:
             # 환경변수 비밀번호가 그대로면, 화면에서 변경한 비밀번호를 유지한다.
             desired_hash = stored_hash
     else:
-        if not stored_hash:
-            print("[army-hr] 경고: ADMIN_PASSWORD / ADMIN_PASSWORD_HASH 가 설정되지 않아 "
-                  f"총관리자 로컬 계정({login_id})이 잠긴 상태입니다. "
-                  "Render → Environment 에 ADMIN_PASSWORD 를 설정하십시오.", file=sys.stderr)
+        # ADMIN_PASSWORD / ADMIN_PASSWORD_HASH 미지정 → 저장된 해시(화면에서 바꾼 비번 포함)가 있으면
+        # 그대로 두고, 없으면 초기 기본 해시(DEFAULT_ADMIN_PASSWORD_HASH)로 폴백한다.
+        if not stored_hash and passwords.is_valid_hash(fallback_hash):
+            desired_hash = fallback_hash
+        print("[army-hr] 경고: ADMIN_PASSWORD / ADMIN_PASSWORD_HASH 가 설정되지 않아 "
+              f"초기 기본 해시로 총관리자 로컬 계정({login_id})을 유지합니다. "
+              "Render → Environment 에 ADMIN_PASSWORD 를 설정하십시오.", file=sys.stderr)
 
     if row is None:
         conn.execute(
