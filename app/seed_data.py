@@ -2,15 +2,16 @@
 
 · 브랜드: 대한민국 육군 인사행정체계 (제3보병사단 · 군사경찰단 = 독립 최상위 부대)
 · 계급: 대한민국 육군 공식 19단계 (이병 ~ 대장)
-· 보직: 육군 공식 보직 21종 (소대 단계 제외)
+· 보직: 육군 공식 보직 21종 + 군수부대·최고지휘부 직책 8종(군수 · 참모차장 · 총장 · 차관 · 장관 · 총리 · 국통 · 무직책) = 29종 (소대 단계 제외)
 · 편제: 육군본부 · 제3보병사단 → (사단 본부 · 제1대대 · 제2대대 → 중대)
         군사경찰단 → (본부 · 인사과 · 특수임무대 · 제1대대 · 제2대대 → 중대)
+        군수부대 → (본부 · 제1대대 → 1중대 · 2중대)
 · 인원: 초기 시드는 총관리자 玄雪 1명뿐 — 나머지는 Discord 로그인 후 계층형 전입 신청 → 승인으로 편입.
 """
 from __future__ import annotations
 
 # 시드/편제 버전 — 값이 바뀌면 init_db 가 시드 갱신을 수행한다.
-SEED_VERSION = "2026-12-28.2"
+SEED_VERSION = "2026-12-28.3"
 
 BRAND = {
     "name": "대한민국 육군 인사행정체계",
@@ -43,10 +44,11 @@ for gi, (group, group_en, names) in enumerate(RANK_GROUPS, start=1):
 
 RANK_LADDER = [r[1] for r in RANKS]
 
-# ── 대한민국 육군 공식 보직 21종 (소대 단계 제외) ─────────────────────────
+# ── 대한민국 육군 공식 보직 21종 + 직책 8종 (소대 단계 제외) ───────────────
 # (id, 보직명, 분류, 적용 범위, 계급 참고, 정렬, 설명)
-# scope: division(사단) · corps(군사경찰단) · staff(참모부) · battalion(대대) ·
-#        company(중대) · detachment(특수임무대)
+# scope: division(사단) · corps(군사경찰단) · logistics(군수부대) · hq(육군본부 최고지휘부) ·
+#        staff(참모부) · battalion(대대) · company(중대) · detachment(특수임무대) ·
+#        any(무직책 — 모든 부대 공통)
 POSITIONS = [
     (1, "사단장", "지휘", "division", "소장 ~ 대장", 1, "제3보병사단장 — 사단 지휘"),
     (2, "부사단장", "지휘", "division", "준장 ~ 소장", 2, "사단장 보좌 · 사단장 부재 시 지휘"),
@@ -69,22 +71,34 @@ POSITIONS = [
     (21, "일반병", "병과", "company", "이병 ~ 병장", 19, "일반 병사"),
     (22, "대대 주임원사", "지휘", "battalion", "원사", 20, "대대 주임원사 — 대대 부사관 총괄"),
     (24, "작전장교", "참모", "battalion", "대위 ~ 소령", 21, "대대 작전·훈련 담당"),
+    # ── 추가 직책 8종 (2026-12-28) ──
+    (25, "군수", "병과", "logistics", "소위 ~ 대령", 22, "군수 — 보급·수송·정비 등 군수 지원 담당"),
+    (26, "참모차장", "참모", "hq", "대장", 23, "참모차장 — 최고 지휘부 참모차장"),
+    (27, "총장", "지휘", "hq", "대장", 24, "육군참모총장"),
+    (28, "차관", "지휘", "hq", "대장", 25, "국방부 차관"),
+    (29, "장관", "지휘", "hq", "대장", 26, "국방부 장관"),
+    (30, "총리", "지휘", "hq", "대장", 27, "국무총리"),
+    (31, "국통", "지휘", "hq", "대장", 28, "국통 — 국군통수권자"),
+    (32, "무직책", "기타", "any", "이병 ~ 대장", 29, "무직책 — 보직 없이 대기 (전 부대 선택·배치 가능)"),
 ]
 
 POSITION_SCOPE_LABELS = {
     "division": "사단",
     "corps": "군사경찰단",
+    "logistics": "군수부대",
+    "hq": "육군본부 · 최고지휘부",
     "staff": "참모부(인사과)",
     "battalion": "대대",
     "detachment": "특수임무대",
     "company": "중대",
+    "any": "전 부대 공통",
 }
 
 # 지휘부(공개 조직도 상단) 보직 ID
 COMMAND_POSITION_IDS = [1, 2, 3, 4, 5, 6]
 
-# 중대장(company_cmd)이 배정할 수 있는 보직 범위
-COMPANY_SCOPE_POSITIONS = ("company",)
+# 중대장(company_cmd)이 배정할 수 있는 보직 범위 (무직책 'any' 포함)
+COMPANY_SCOPE_POSITIONS = ("company", "any")
 # 대대장(battalion_cmd)이 배정할 수 있는 보직 범위
 BATTALION_SCOPE_POSITIONS = ("battalion", "company", "staff", "detachment")
 # 중대장이 변경할 수 있는 소속 부대 종류 (중대)
@@ -137,6 +151,17 @@ UNITS = [
      "중대장 · 부중대장 · 행보관 · 군사경찰"),
     (20, "mp_2bn_4co", "4중대", "2nd Battalion, 4th Company", 16, "company", 19,
      "중대장 · 부중대장 · 행보관 · 군사경찰"),
+    # ── 군수부대 (독립 최상위 부대) ──
+    (29, "logistics", "군수부대", "Logistics Command", 1, "logistics", 20,
+     "군수부대 — 군수부대 본부 · 제1대대(1중대 · 2중대)"),
+    (30, "logistics_hq", "군수부대 본부", "Logistics Command Headquarters", 29, "command", 21,
+     "군수 · 참모차장 · 총장 · 차관 · 장관 · 총리 · 국통"),
+    (31, "logistics_1bn", "제1대대", "Logistics Command, 1st Battalion", 29, "battalion", 22,
+     "대대장 · 부대대장 · 대대 주임원사 · 작전장교 · 교관 · 군수"),
+    (32, "logistics_1bn_1co", "1중대", "1st Battalion, 1st Company", 31, "company", 23,
+     "중대장 · 부중대장 · 행보관 · 군수 · 일반병 · 무직책"),
+    (33, "logistics_1bn_2co", "2중대", "1st Battalion, 2nd Company", 31, "company", 24,
+     "중대장 · 부중대장 · 행보관 · 군수 · 일반병 · 무직책"),
 ]
 
 UNIT_KIND_LABELS = {
@@ -145,6 +170,7 @@ UNIT_KIND_LABELS = {
     "division": "사단",
     "command": "지휘부",
     "corps": "군사경찰단",
+    "logistics": "군수부대",
     "staff": "참모부",
     "detachment": "특수임무대",
     "battalion": "대대",
@@ -152,7 +178,8 @@ UNIT_KIND_LABELS = {
 }
 
 # 신청 가능한 최상위 부대(보직군) 종류 — 대한민국 육군 직계 자식
-SELECTABLE_TOP_KINDS = ("division", "corps")
+# (육군본부=최고지휘부, 군수부대 포함)
+SELECTABLE_TOP_KINDS = ("division", "corps", "logistics", "headquarters")
 # 대대 단계로 취급하는 부대 종류 (대대·본부·참모부·특수임무대)
 BATTALION_STEP_KINDS = ("battalion", "command", "staff", "detachment")
 
@@ -170,15 +197,39 @@ FALLBACK_POSITION_ID = 21
 def unit_position_scope(unit_kind: str, parent_kind: str | None = None) -> str | None:
     """부대 종류에 대응하는 배치 보직 scope.
 
-    command(본부)는 상위 부대의 종류(사단 division / 군사경찰단 corps)를 따른다.
+    command(본부)는 상위 부대의 종류(사단 division / 군사경찰단 corps / 군수부대 logistics)를 따른다.
+    육군본부(headquarters)는 최고지휘부 scope 'hq'.
     """
     if unit_kind in ("battalion", "company", "staff", "detachment"):
         return unit_kind
     if unit_kind == "command":
-        return parent_kind if parent_kind in ("division", "corps") else None
-    if unit_kind in ("division", "corps"):
+        if parent_kind in ("division", "corps", "logistics"):
+            return parent_kind
+        if parent_kind == "headquarters":
+            return "hq"
+        return None
+    if unit_kind in ("division", "corps", "logistics"):
         return unit_kind
+    if unit_kind == "headquarters":
+        return "hq"
     return None
+
+
+def allowed_position_scopes(scope: str | None, top_kind: str | None = None) -> set[str]:
+    """부대 단계(scope)와 최상위 부대 종류로 그 부대에서 선택·신청·배치 가능한 보직 scope 집합.
+
+    · any(무직책): 어느 부대에서든 선택 가능
+    · logistics(군수): 군수부대 및 사단·군사경찰단 산하 모든 부대
+    · hq(참모차장·총장·차관·장관·총리·국통): 육군본부 및 군수부대
+    """
+    scopes: set[str] = {"any"}
+    if scope:
+        scopes.add(scope)
+    if scope == "logistics" or top_kind in ("division", "corps", "logistics"):
+        scopes.add("logistics")
+    if scope == "hq" or top_kind in ("headquarters", "logistics"):
+        scopes.add("hq")
+    return scopes
 
 
 # ── 초기 시드 구성원 1명 — 총관리자 玄雪 (새루님) ──────────────────────
@@ -209,9 +260,10 @@ NOTICES = [
             "· 공식 계급: 이병 ~ 대장 (19단계)\n"
             "· 공식 보직: 사단장 · 부사단장 · 참모장 · 주임원사 · 군사경찰단장 · 부단장 · 대대장 · 부대대장 · "
             "대대 주임원사 · 중대장 · 부중대장 · 행보관 · 인사과장 · 인사담당관 · 교관 · 수사관 · 작전장교 · "
-            "특수임무대장 · 특수임무요원 · 군사경찰 · 일반병 (21종 · 소대 단계 없음)\n"
-            "· 편제: 대한민국 육군 → 제3보병사단(사단 본부 · 제1대대 · 제2대대 → 중대) / "
-            "군사경찰단(본부 · 인사과 · 특수임무대 · 제1대대 · 제2대대 → 중대)\n"
+            "특수임무대장 · 특수임무요원 · 군사경찰 · 일반병 · 군수 · 참모차장 · 총장 · 차관 · 장관 · 총리 · 국통 · 무직책 (29종 · 소대 단계 없음)\n"
+            "· 편제: 대한민국 육군 → 육군본부 / 제3보병사단(사단 본부 · 제1대대 · 제2대대 → 중대) / "
+            "군사경찰단(본부 · 인사과 · 특수임무대 · 제1대대 · 제2대대 → 중대) / "
+            "군수부대(본부 · 제1대대 → 1중대 · 2중대)\n"
             "· 권한: 단원(member) · 인사과(hr) · 중대장(company_cmd) · 대대장(battalion_cmd) · 총관리자(admin) "
             "5단계로 서버에서 강제 검증\n\n"
             "모든 가입·로그인은 Discord OAuth2로 진행됩니다. Discord로 로그인한 뒤 "

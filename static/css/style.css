@@ -390,6 +390,9 @@ a.chip { text-decoration: none; }
 .pos-battalion { background: var(--info-bg); color: var(--info); border-color: transparent; }
 .pos-detachment { background: #efe6f7; color: #5b3b7a; border-color: transparent; }
 .pos-company { background: var(--surface-2); color: var(--ink-2); }
+.pos-logistics { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.pos-hq { background: var(--danger-bg); color: var(--danger); border-color: transparent; }
+.pos-any { background: transparent; color: var(--muted); }
 .pos-platoon { background: transparent; color: var(--muted); }
 [data-theme="dark"] .pos-detachment { background: #2f213d; color: #d9c2ef; }
 

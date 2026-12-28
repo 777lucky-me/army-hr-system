@@ -47,7 +47,7 @@
     if (!hierarchy) { A.toast("양식을 불러오는 중입니다. 잠시 후 다시 시도하십시오.", "error"); return; }
     var sel = hierarchy.selection();
     if (!sel.top_unit_id) { A.toast("부대(보직군)를 선택하십시오.", "error"); return; }
-    if (!sel.battalion) { A.toast("대대를 선택하십시오.", "error"); return; }
+    if (sel.has_children && !sel.battalion) { A.toast("대대를 선택하십시오.", "error"); return; }
     if (!sel.unit_id) { A.toast("중대를 선택하십시오.", "error"); return; }
     if (!sel.position_id) { A.toast("배치 보직을 선택하십시오.", "error"); return; }
     if (!sel.rank) { A.toast("배치 계급을 선택하십시오.", "error"); return; }

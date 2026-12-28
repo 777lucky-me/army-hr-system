@@ -240,7 +240,7 @@ def unit_banner(conn, unit_id: int | None) -> str | None:
     if not chain:
         return None
     # chain 은 해당 부대 → 상위 → ... → 루트 순서. 사단/군사경찰단 중 루트에 가장 가까운 것.
-    tops = [r for r in chain if r["kind"] in ("division", "corps")]
+    tops = [r for r in chain if r["kind"] in ("division", "corps", "logistics", "headquarters")]
     if tops:
         return tops[-1]["name"]
     non_root = [r for r in chain if r["kind"] != "root"]

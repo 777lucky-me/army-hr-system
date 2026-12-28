@@ -15,7 +15,7 @@ STATUS_LABELS = {
     "banned": "제명",
 }
 
-VALID_UNIT_KINDS = ("root", "headquarters", "division", "command", "corps", "staff", "detachment", "battalion", "company")
+VALID_UNIT_KINDS = ("root", "headquarters", "division", "command", "corps", "logistics", "staff", "detachment", "battalion", "company")
 
 
 def rows_to_list(rows) -> list[dict]:
@@ -90,9 +90,9 @@ def unit_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def resolve_enlist_path(conn: sqlite3.Connection, unit_id: int | None) -> dict | None:
     """전입 신청용 계층 경로 해석 — 부대(보직군) → 대대 단계 → 중대 → 배치 보직 scope.
 
-    · 최상위 부대는 대한민국 육군(root) 직계의 사단(division)/군사경찰단(corps)만 허용한다.
+    · 최상위 부대는 대한민국 육군(root) 직계의 사단(division)/군사경찰단(corps)/군수부대(logistics)/육군본부(headquarters)만 허용한다.
     · 소대(platoon) 단계는 계층에 포함하지 않는다.
-    · 반환: {top, battalion, company, unit, scope, path} (해석 불가면 None)
+    · 반환: {top, battalion, company, unit, scope, scopes, path} (해석 불가면 None)
     """
     if unit_id is None:
         return None
@@ -113,7 +113,7 @@ def resolve_enlist_path(conn: sqlite3.Connection, unit_id: int | None) -> dict |
     if top["kind"] not in seed_data.SELECTABLE_TOP_KINDS:
         return None
     unit = chain[-1]
-    if unit["kind"] not in ("division", "corps", "command", "staff", "detachment", "battalion", "company"):
+    if unit["kind"] not in ("division", "corps", "logistics", "headquarters", "command", "staff", "detachment", "battalion", "company"):
         return None
     battalion = next((r for r in chain if r["kind"] in seed_data.BATTALION_STEP_KINDS), None)
     company = next((r for r in chain if r["kind"] == "company"), None)
@@ -126,6 +126,7 @@ def resolve_enlist_path(conn: sqlite3.Connection, unit_id: int | None) -> dict |
         scope = seed_data.unit_position_scope(unit["kind"], None)
     if scope is None:
         return None
+    scopes = sorted(seed_data.allowed_position_scopes(scope, top["kind"]))
     parts = [top["name"]]
     if battalion is not None and battalion["id"] != top["id"]:
         parts.append(battalion["name"])
@@ -137,6 +138,7 @@ def resolve_enlist_path(conn: sqlite3.Connection, unit_id: int | None) -> dict |
         "company": company,
         "unit": unit,
         "scope": scope,
+        "scopes": scopes,
         "path": " · ".join(parts),
         "top_name": top["name"],
         "battalion_name": battalion["name"] if battalion is not None else None,

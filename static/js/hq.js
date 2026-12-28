@@ -592,8 +592,8 @@
     ev.preventDefault();
     var sel = state.enlistHierarchy ? state.enlistHierarchy.selection() : null;
     if (!sel || !sel.top_unit_id) return A.toast("부대(보직군)를 선택하세요.", "error");
-    if (!sel.battalion) return A.toast("대대를 선택하세요.", "error");
-    if (!sel.unit_id) return A.toast("중대를 선택하세요.", "error");
+    if (sel.has_children && !sel.battalion) return A.toast("대대를 선택하세요.", "error");
+    if (!sel.unit_id) return A.toast("부대·중대를 선택하세요.", "error");
     if (!sel.position_id) return A.toast("배치 보직을 선택하세요.", "error");
     var payload = {
       applicant_name: $("enlistName").value.trim() || null,
@@ -952,10 +952,10 @@
     var positions = meta.positions.slice();
     var units = meta.units.filter(function (u) { return u.kind !== "root"; });
     if (tier === "company_cmd") {
-      positions = positions.filter(function (p) { return p.scope === "company"; });
+      positions = positions.filter(function (p) { return p.scope === "company" || p.scope === "any"; });
       units = units.filter(function (u) { return u.kind === "company"; });
     } else if (tier === "battalion_cmd") {
-      positions = positions.filter(function (p) { return p.scope !== "division" && p.scope !== "corps"; });
+      positions = positions.filter(function (p) { return p.scope !== "division" && p.scope !== "corps" && p.scope !== "hq"; });
     }
     return { positions: positions, units: units };
   }
@@ -1020,7 +1020,7 @@
         return '<option value="' + u.id + '"' + (m.unit && m.unit.id === u.id ? " selected" : "") + ">" + esc(u.name) + " (" + esc(u.kind_label) + ")</option>";
       }).join("");
       var scopeNote = me.tier === "company_cmd" ? "중대장은 중대급 보직/부대만 변경할 수 있습니다." :
-        me.tier === "battalion_cmd" ? "대대장은 사단·군사경찰단 보직을 제외한 모든 보직(중대장 임명 포함)을 변경할 수 있습니다." :
+        me.tier === "battalion_cmd" ? "대대장은 사단·군사경찰단·최고지휘부 보직을 제외한 모든 보직(중대장 임명 포함)을 변경할 수 있습니다." :
         "총관리자는 모든 보직·부대를 변경할 수 있습니다.";
       html += '<div class="card card-tight" style="margin-bottom: 14px;"><h3 style="font-size: 1rem;">보직 · 소속 부대 변경</h3>' +
         '<form id="memberAssignForm" class="form-grid cols-3" autocomplete="off">' +

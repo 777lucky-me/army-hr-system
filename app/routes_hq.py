@@ -443,10 +443,10 @@ def update_assignment(member_id: int, body: AssignmentBody, request: Request, us
             if new_unit is not None and new_unit["kind"] not in seed_data.COMPANY_SCOPE_UNIT_KINDS:
                 raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대 부대만 지정할 수 있습니다.")
         elif tier == "battalion_cmd":
-            if cur_pos is not None and cur_pos["scope"] in ("division", "corps"):
-                raise ApiError(403, "PERMISSION_DENIED", "대대장은 사단·군사경찰단 보직자를 변경할 수 없습니다.")
-            if new_pos is not None and new_pos["scope"] in ("division", "corps"):
-                raise ApiError(403, "PERMISSION_DENIED", "대대장은 사단·군사경찰단 보직을 부여할 수 없습니다.")
+            if cur_pos is not None and cur_pos["scope"] in ("division", "corps", "hq"):
+                raise ApiError(403, "PERMISSION_DENIED", "대대장은 사단·군사경찰단·최고지휘부 보직자를 변경할 수 없습니다.")
+            if new_pos is not None and new_pos["scope"] in ("division", "corps", "hq"):
+                raise ApiError(403, "PERMISSION_DENIED", "대대장은 사단·군사경찰단·최고지휘부 보직을 부여할 수 없습니다.")
 
         updates: dict[str, Any] = {}
         if "position_id" in fields:
@@ -885,8 +885,10 @@ def _enlist_detail_line(payload: dict) -> str:
 def _validate_enlist_selection(conn, desired_unit_id, desired_position_id, desired_rank, battalion=None, company=None):
     """계층형 전입 선택 검증 — 부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급.
 
-    · unit 은 대한민국 육군 직계의 제3보병사단/군사경찰단 산하 부대여야 한다.
-    · 보직 scope 가 선택한 부대 단계(사단/군사경찰단/본부·참모부·특수임무대/대대/중대)와 일치해야 한다.
+    · unit 은 대한민국 육군 직계의 제3보병사단/군사경찰단/군수부대/육군본부 산하 부대여야 한다.
+    · 보직 scope 가 선택한 부대에서 허용하는 scope 집합(path['scopes'])에 포함되어야 한다.
+    · 무직책(any)은 모든 부대, 군수(logistics)는 군수부대·단 산하 모든 부대,
+      최고지휘부(hq: 참모차장·총장·차관·장관·총리·국통)는 육군본부·군수부대에서 선택할 수 있다.
     · battalion/company 문자열을 보냈으면 실제 편제 경로와 일치해야 한다.
     """
     unit = conn.execute("SELECT * FROM units WHERE id = ?", (desired_unit_id,)).fetchone()
@@ -894,7 +896,7 @@ def _validate_enlist_selection(conn, desired_unit_id, desired_position_id, desir
         raise ApiError(400, "UNKNOWN_UNIT", "존재하지 않는 부대입니다.")
     path = repo.resolve_enlist_path(conn, desired_unit_id)
     if path is None:
-        raise ApiError(400, "INVALID_UNIT", "제3보병사단 또는 군사경찰단 산하의 부대·대대·중대만 선택할 수 있습니다.")
+        raise ApiError(400, "INVALID_UNIT", "제3보병사단 · 군사경찰단 · 군수부대 · 육군본부 산하의 부대·대대·중대만 선택할 수 있습니다.")
     if battalion is not None:
         sent = (battalion or "").strip()
         expected = path["battalion_name"] or ""
@@ -915,12 +917,12 @@ def _validate_enlist_selection(conn, desired_unit_id, desired_position_id, desir
             pos = conn.execute("SELECT * FROM positions ORDER BY sort_order DESC LIMIT 1").fetchone()
     if pos is None:
         raise ApiError(400, "UNKNOWN_POSITION", "배치 보직을 선택하십시오.")
-    if pos["scope"] != path["scope"]:
+    if pos["scope"] not in path["scopes"]:
         raise ApiError(
             400,
             "POSITION_UNIT_MISMATCH",
             "선택한 부대·대대·중대에 배치할 수 없는 보직입니다. 부대 단계에 맞는 직책을 선택하십시오.",
-            extra={"unit_scope": path["scope"], "position_scope": pos["scope"]},
+            extra={"unit_scope": path["scope"], "unit_scopes": path["scopes"], "position_scope": pos["scope"]},
         )
     rank = (desired_rank or "").strip() or seed_data.DEFAULT_ENLIST_RANK
     if rank not in rules.RANK_SET:

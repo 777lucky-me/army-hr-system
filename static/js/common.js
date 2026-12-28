@@ -474,7 +474,8 @@
     function childrenOf(id) {
       return (meta.units || []).filter(function (u) { return u.parent_id === id; });
     }
-    var topUnits = root ? childrenOf(rootId).filter(function (u) { return u.kind === "division" || u.kind === "corps"; }) : [];
+    var TOP_KINDS = ["division", "corps", "logistics", "headquarters"];
+    var topUnits = root ? childrenOf(rootId).filter(function (u) { return TOP_KINDS.indexOf(u.kind) >= 0; }) : [];
     var unitSel = cfg.unit, batSel = cfg.battalion, compSel = cfg.company, posSel = cfg.position, rankSel = cfg.rank;
 
     function scopeOf(u) {
@@ -482,10 +483,26 @@
       if (u.kind === "battalion" || u.kind === "company" || u.kind === "staff" || u.kind === "detachment") return u.kind;
       if (u.kind === "command") {
         var p = byId[u.parent_id];
-        return p && (p.kind === "division" || p.kind === "corps") ? p.kind : null;
+        if (p && (p.kind === "division" || p.kind === "corps" || p.kind === "logistics")) return p.kind;
+        return p && p.kind === "headquarters" ? "hq" : null;
       }
-      if (u.kind === "division" || u.kind === "corps") return u.kind;
+      if (u.kind === "division" || u.kind === "corps" || u.kind === "logistics") return u.kind;
+      if (u.kind === "headquarters") return "hq";
       return null;
+    }
+    // 서버 seed_data.allowed_position_scopes 와 동일 규칙:
+    // any(무직책) 전 부대 · logistics(군수) 군수부대·사단·군사경찰단 산하 모든 부대 · hq(최고지휘) 육군본부·군수부대
+    function scopesOf(u) {
+      if (!u) return [];
+      var out = ["any"];
+      var sc = scopeOf(u);
+      if (sc) out.push(sc);
+      var top = u, guard = 0;
+      while (top && top.parent_id !== rootId && guard < 20) { top = byId[top.parent_id]; guard++; }
+      var tk = top ? top.kind : u.kind;
+      if (sc === "logistics" || tk === "division" || tk === "corps" || tk === "logistics") out.push("logistics");
+      if (sc === "hq" || tk === "headquarters" || tk === "logistics") out.push("hq");
+      return out;
     }
     function setOptions(sel, list, placeholder) {
       if (!sel) return;
@@ -512,8 +529,8 @@
         posSel.disabled = true;
         return;
       }
-      var sc = scopeOf(u);
-      var list = (meta.positions || []).filter(function (p) { return p.scope === sc; });
+      var scopes = scopesOf(u);
+      var list = (meta.positions || []).filter(function (p) { return scopes.indexOf(p.scope) >= 0; });
       setOptions(posSel, list.map(function (p) {
         return { value: p.id, label: p.name + (p.rank_hint ? " · " + p.rank_hint : "") };
       }), list.length ? "직책을 선택하십시오" : "선택 가능한 직책 없음");
@@ -549,22 +566,30 @@
     function onUnit() {
       var u = byId[Number(unitSel && unitSel.value)];
       var list = u ? childrenOf(u.id) : [];
-      setOptions(batSel, list.map(function (b) { return { value: b.id, label: stepLabel(b) }; }), "대대를 선택하십시오");
+      if (list.length) {
+        setOptions(batSel, list.map(function (b) { return { value: b.id, label: stepLabel(b) }; }), "대대를 선택하십시오");
+      } else if (batSel) {
+        // 육군본부처럼 하위 대대가 없는 최상위 부대 — 최상위 부대 자체를 선택 단위로 쓴다.
+        batSel.innerHTML = '<option value="">해당 없음 (본부/직할)</option>';
+        batSel.value = "";
+        batSel.disabled = true;
+      }
       if (compSel) {
         compSel.innerHTML = '<option value="">대대를 먼저 선택하십시오</option>';
         compSel.value = "";
         compSel.disabled = true;
         compSel.setAttribute("data-has-companies", "0");
       }
-      fillPositions(null);
+      fillPositions(list.length ? null : (u || null));
       if (cfg.onChange) cfg.onChange(selection());
     }
     function selection() {
       var u = byId[Number(unitSel && unitSel.value)];
       var b = byId[Number(batSel && batSel.value)];
+      var hasChildren = !!(u && childrenOf(u.id).length);
       var needCo = !!(compSel && compSel.getAttribute("data-has-companies") === "1");
       var c = needCo ? byId[Number(compSel && compSel.value)] : null;
-      var deepest = needCo ? c : (b || null);
+      var deepest = needCo ? c : (hasChildren ? (b || null) : (u || null));
       var pos = posSel && posSel.value ? Number(posSel.value) : null;
       var posName = null;
       if (pos) {
@@ -574,6 +599,7 @@
       return {
         top_unit_id: u ? u.id : null,
         top_unit_name: u ? u.name : null,
+        has_children: hasChildren,
         battalion: b ? b.name : null,
         company: c ? c.name : null,
         unit_id: deepest ? deepest.id : null,
@@ -581,7 +607,7 @@
         position_id: pos,
         position_name: posName,
         rank: rankSel ? rankSel.value : null,
-        valid: !!(u && b && deepest && pos)
+        valid: !!(u && deepest && pos && (!hasChildren || b))
       };
     }
 
