@@ -74,24 +74,39 @@ TAB_PERMS: dict[str, str] = {
 }
 
 
-def tabs_for(tier: str) -> list[dict]:
+def tabs_for(tier: str, effective_tier: str | None = None) -> list[dict]:
     """해당 티어에 렌더링할 탭 목록 [{key, label, perm}] (서버 템플릿용).
 
     탭에 요구 권한(TAB_PERMS)이 있는데 해당 티어에 그 권한이 없으면 아예 내보내지 않는다.
     예) 전입 심사(enlistments)는 enlistment.review 권한이 있는 company_cmd·battalion_cmd·admin 전용.
+
+    effective_tier 가 기본 tier 와 다르면(최고지휘부 직책 등) 두 티어의 권한·탭을 합집합으로 계산한다.
     """
-    keys = TIER_TABS.get(tier, TIER_TABS["member"])
-    overrides = TAB_LABEL_OVERRIDES.get(tier, {})
-    out = []
-    for key in keys:
-        perm = TAB_PERMS.get(key, "")
-        if perm and not has_permission(tier, perm):
-            continue
-        out.append({
-            "key": key,
-            "label": overrides.get(key, TAB_LABELS.get(key, key)),
-            "perm": perm,
-        })
+    eff = effective_tier or tier
+    tiers: list[str] = []
+    for t in (eff, tier):
+        if t and t not in tiers:
+            tiers.append(t)
+    perms: set[str] = set()
+    for t in tiers:
+        perms |= TIER_PERMISSIONS.get(t, TIER_PERMISSIONS["member"])
+    out: list[dict] = []
+    seen: set[str] = set()
+    for t in tiers:
+        keys = TIER_TABS.get(t, TIER_TABS["member"])
+        overrides = TAB_LABEL_OVERRIDES.get(t, {})
+        for key in keys:
+            if key in seen:
+                continue
+            perm = TAB_PERMS.get(key, "")
+            if perm and perm not in perms:
+                continue
+            seen.add(key)
+            out.append({
+                "key": key,
+                "label": overrides.get(key, TAB_LABELS.get(key, key)),
+                "perm": perm,
+            })
     return out
 
 
@@ -184,6 +199,14 @@ TIER_PERMISSIONS: dict[str, set[str]] = {
 
 def permissions_for(tier: str) -> list[str]:
     perms = TIER_PERMISSIONS.get(tier, TIER_PERMISSIONS["member"])
+    return [p for p in PERMISSION_ORDER if p in perms]
+
+
+def permissions_for_effective(tier: str, effective_tier: str | None = None) -> list[str]:
+    """기본 tier + 실효 effective_tier 의 권한 합집합 (최고지휘부 직책 자동 권한 포함)."""
+    perms: set[str] = set()
+    for t in (tier, effective_tier or tier):
+        perms |= TIER_PERMISSIONS.get(t, TIER_PERMISSIONS["member"])
     return [p for p in PERMISSION_ORDER if p in perms]
 
 
@@ -461,6 +484,36 @@ def enlistment_approver_rule(
         "reason": "이 전입 신청은 총괄만 승인·반려할 수 있습니다.",
         "admin_only": True,
     }
+
+
+# 티어 서열 — effective_tier 계산용
+TIER_RANK = {"member": 0, "hr": 1, "company_cmd": 2, "battalion_cmd": 3, "admin": 4}
+HQ_AUTO_MIN_TIER = "battalion_cmd"
+
+
+def is_hq_position(position_name: str | None = None, position_scope: str | None = None) -> bool:
+    """최고지휘부(hq) 직책 여부 — 참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자."""
+    return (
+        position_scope == "hq"
+        or position_name in HQ_POSITION_NAMES
+        or position_name in HQ_POSITION_ALIASES
+    )
+
+
+def effective_tier(tier: str, position_scope: str | None = None, position_name: str | None = None) -> str:
+    """DB users.tier + 연결 명부 보직 → 실효 티어 (권한·탭 계산용 · DB 컬럼은 변경하지 않음).
+
+    · 최고지휘부(hq) 직책은 users.tier 가 member / hr / company_cmd 여도 최소 battalion_cmd
+      (notice.write · notice.manage 포함)로 자동 승격된다. 보직이 바뀌면 자동 해제.
+    · admin 은 원래 users.tier == 'admin' 일 때만 admin 으로 유지한다 (총괄 전용 규칙 보호).
+    """
+    if tier == "admin":
+        return tier
+    if not is_hq_position(position_name, position_scope):
+        return tier
+    if TIER_RANK.get(tier, 0) < TIER_RANK[HQ_AUTO_MIN_TIER]:
+        return HQ_AUTO_MIN_TIER
+    return tier
 
 
 def can_approve_enlistment(rule_scope: str, approver: dict) -> bool:

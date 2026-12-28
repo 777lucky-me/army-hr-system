@@ -172,8 +172,9 @@
       if (!has(p)) btn.hidden = true;
     });
     var desc = "";
-    (state.tiers || []).forEach(function (t) { if (t.tier === me.tier) desc = t.description; });
-    if ($("hqRoleNoteTitle")) $("hqRoleNoteTitle").textContent = "현재 권한 · " + (me.tier_label || me.tier);
+    var effTier = me.effective_tier || me.tier;
+    (state.tiers || []).forEach(function (t) { if (t.tier === effTier) desc = t.description; });
+    if ($("hqRoleNoteTitle")) $("hqRoleNoteTitle").textContent = "현재 권한 · " + (me.effective_tier_label || me.tier_label || me.tier);
     if ($("hqRoleNoteText")) $("hqRoleNoteText").textContent = desc || "로그인되었습니다.";
     if ($("noticePublished") && !has("notice.manage")) $("noticePublished").disabled = true;
   }
@@ -428,11 +429,14 @@
       state.selfLoaded = true;
       var s = state.self;
       var html = "";
+      var myEffTier = me.effective_tier || me.tier;
+      var myEffLabel = me.effective_tier_label || me.tier_label || me.tier;
       html += '<div class="card" style="margin-bottom: 16px;"><div class="card-head"><h3>로그인 계정</h3>' +
-        '<span class="tier-chip tier-' + esc(me.tier) + '">' + esc(me.tier_label || me.tier) + "</span></div>" +
+        '<span class="tier-chip tier-' + esc(myEffTier) + '">' + esc(myEffLabel) + "</span></div>" +
         '<dl class="kv"><dt>표시명</dt><dd>' + esc(me.display_name) + '</dd><dt>디스코드</dt><dd>@' + esc(me.username) +
         (me.is_demo ? " · DEMO" : "") + '</dd><dt>서버 구성원</dt><dd>' + (me.in_guild ? "예" : "아니오") +
-        '</dd><dt>권한</dt><dd>' + esc(me.tier_label || me.tier) + " (" + esc(me.tier) + ")</dd></dl></div>";
+        '</dd><dt>권한</dt><dd>' + esc(myEffLabel) + " (" + esc(myEffTier) + ")" +
+        (me.position_name && myEffTier !== me.tier ? " · " + esc(me.position_name) + " 직책" : "") + "</dd></dl></div>";
 
       if (!s) {
         html += '<div class="callout callout-gold" style="margin-bottom: 16px;"><strong>명부에 연결된 인원이 없습니다.</strong> — ' +
@@ -1015,7 +1019,7 @@
   document.addEventListener("keydown", function (ev) { var mm = $("memberModal"); if (ev.key === "Escape" && mm && !mm.hidden) closeMemberModal(); });
 
   function assignmentOptions(meta) {
-    var tier = me.tier;
+    var tier = me.effective_tier || me.tier;
     var positions = meta.positions.slice();
     var units = meta.units.filter(function (u) { return u.kind !== "root"; });
     if (tier === "company_cmd") {
@@ -1088,8 +1092,9 @@
       var unitOpts = '<option value="">부대 선택</option>' + ao.units.map(function (u) {
         return '<option value="' + u.id + '"' + (m.unit && m.unit.id === u.id ? " selected" : "") + ">" + esc(u.name) + " (" + esc(u.kind_label) + ")</option>";
       }).join("");
-      var scopeNote = me.tier === "company_cmd" ? "중대장은 중대급 보직/부대만 변경할 수 있습니다." :
-        me.tier === "battalion_cmd" ? "대대장은 사단·군사경찰단·최고지휘부 보직을 제외한 모든 보직(중대장 임명 포함)을 변경할 수 있습니다." :
+      var effCmdTier = me.effective_tier || me.tier;
+      var scopeNote = effCmdTier === "company_cmd" ? "중대장은 중대급 보직/부대만 변경할 수 있습니다." :
+        effCmdTier === "battalion_cmd" ? "대대장은 사단·군사경찰단·최고지휘부 보직을 제외한 모든 보직(중대장 임명 포함)을 변경할 수 있습니다." :
         "총관리자는 모든 보직·부대를 변경할 수 있습니다.";
       html += '<div class="card card-tight" style="margin-bottom: 14px;"><h3 style="font-size: 1rem;">보직 · 소속 부대 변경</h3>' +
         '<form id="memberAssignForm" class="form-grid cols-3" autocomplete="off">' +

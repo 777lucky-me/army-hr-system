@@ -72,14 +72,14 @@ def local_login(request: Request, body: LoginBody):
                 "SELECT * FROM users WHERE auth_type = 'local' AND lower(username) = lower(?)", (login_id,)
             ).fetchone()
         ok = row is not None and auth.verify_password(body.password, row["password_hash"] if row else None)
-        failed_user = repo.serialize_user(row) if row is not None else None
+        failed_user = repo.serialize_user(row, conn) if row is not None else None
     if not ok:
         with db() as conn2:
             repo.login_log(conn2, failed_user, "login_failed", ip, ua, detail=f"로컬 로그인 실패 · {login_id}")
         raise ApiError(401, "INVALID_CREDENTIALS", "아이디 또는 비밀번호가 올바르지 않습니다.")
     with db() as conn:
         conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (rules.iso(rules.now_utc()), row["id"]))
-        user = repo.serialize_user(conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone())
+        user = repo.serialize_user(conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone(), conn)
         repo.login_log(conn, user, "login", ip, ua, detail="로컬 로그인")
         repo.audit(conn, user, "auth.login.local", "user", user["id"], {"login_id": login_id}, ip)
     request.session["discord_id"] = user["discord_id"]
@@ -154,7 +154,7 @@ def discord_callback(request: Request, code: str | None = None, state: str | Non
                     if clash is None:
                         conn.execute("UPDATE members SET discord_id = ? WHERE id = 1", (discord_id,))
                 user = repo.serialize_user(
-                    conn.execute("SELECT * FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
+                    conn.execute("SELECT * FROM users WHERE discord_id = ?", (discord_id,)).fetchone(), conn
                 )
         linked = auth.self_member_row(conn, user)
         pending_enlistment = auth.has_pending_enlistment(conn, user)

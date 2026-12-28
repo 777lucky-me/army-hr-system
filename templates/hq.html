@@ -9,7 +9,7 @@
     <div class="hq-me">
       <div>
         <div class="me-name">{{ user.display_name }}</div>
-        <div class="me-sub">@{{ user.username }} · <span class="tier-chip tier-{{ user.tier }}">{{ user.tier_label }}</span>{% if user.is_demo %} · 데모{% endif %}</div>
+        <div class="me-sub">@{{ user.username }} · <span class="tier-chip tier-{{ user.effective_tier }}">{{ user.effective_tier_label }}</span>{% if user.is_demo %} · 데모{% endif %}</div>
       </div>
     </div>
     <nav class="hq-nav" id="hqNav" aria-label="인사행정 메뉴">
@@ -531,6 +531,6 @@
 <nav class="hq-tabbar" id="hqTabbar" aria-label="모바일 인사행정 메뉴"></nav>
 {% endblock %}
 {% block scripts %}
-<script>window.AHR_USER = { tier: "{{ user.tier }}", discord_id: "{{ user.discord_id | e }}", display_name: "{{ user.display_name | e }}" }; window.AHR_DEFAULT_TAB = "{{ default_tab }}";</script>
+<script>window.AHR_USER = { tier: "{{ user.tier }}", effective_tier: "{{ user.effective_tier }}", effective_tier_label: "{{ user.effective_tier_label | e }}", discord_id: "{{ user.discord_id | e }}", display_name: "{{ user.display_name | e }}" }; window.AHR_DEFAULT_TAB = "{{ default_tab }}";</script>
 <script src="/static/js/hq.js"></script>
 {% endblock %}

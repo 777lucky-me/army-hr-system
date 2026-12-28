@@ -234,6 +234,7 @@ def permissions(user: dict = Depends(auth.require_user)):
         "tiers": [{"tier": t, "label": rules.TIER_LABELS[t], "description": rules.TIER_DESCRIPTIONS[t]} for t in rules.TIERS],
         "matrix": rules.permission_matrix(),
         "my_tier": user["tier"],
+        "my_effective_tier": user.get("effective_tier") or user["tier"],
         "my_permissions": user["permissions"],
     }
 
@@ -407,7 +408,7 @@ def update_assignment(member_id: int, body: AssignmentBody, request: Request, us
     fields = body.model_dump(exclude_unset=True)
     if not fields:
         raise ApiError(400, "NO_CHANGES", "변경할 보직 또는 부대가 없습니다.")
-    tier = user["tier"]
+    tier = user.get("effective_tier") or user["tier"]  # 최고지휘부 직책 자동 권한 반영 (admin 판정은 여전히 원래 tier == 'admin'만)
     with db() as conn:
         row = _member_or_404(conn, member_id)
         cur_pos = repo.position_of(conn, row["position_id"])
@@ -859,8 +860,8 @@ def _approver_context(conn, user: dict) -> dict | None:
         return None
     tier = user.get("tier")
     ctx = {
-        "is_admin": tier == "admin",
-        "tier": tier,
+        "is_admin": tier == "admin",  # 총괄(admin) 전용 규칙은 원래 DB tier 로만 판정
+        "tier": user.get("effective_tier") or tier,
         "member_id": None,
         "unit_id": None,
         "unit_chain_ids": set(),
@@ -1812,7 +1813,7 @@ def list_users(user: dict = Depends(auth.require_perm("users.view"))):
         rows = conn.execute("SELECT * FROM users ORDER BY id DESC LIMIT 200").fetchall()
         items = []
         for r in rows:
-            d = repo.serialize_user(r)
+            d = repo.serialize_user(r, conn)
             d["consented_at_kst"] = rules.format_kst(r["consented_at"])
             d["last_login_at_kst"] = rules.format_kst(r["last_login_at"])
             lm = None
@@ -1840,7 +1841,7 @@ def set_user_tier(user_id: int, body: UserTierBody, request: Request, user: dict
         conn.execute("UPDATE users SET tier=? WHERE id=?", (body.tier, user_id))
         repo.audit(conn, user, "user.tier.update", "user", user_id,
                    {"username": row["username"], "before": before, "after": body.tier}, _ip(request))
-        updated = repo.serialize_user(conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+        updated = repo.serialize_user(conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone(), conn)
     # ── 봇 DM: 사용자 권한(티어) 변경 (초록, {새 권한} 부여) ──
     _tier_title = f"{rules.TIER_LABELS[body.tier]} 부여"
     _tier_detail = f"{rules.TIER_LABELS[before]} → {rules.TIER_LABELS[body.tier]}"

@@ -152,7 +152,7 @@ def page_hq(request: Request, user: dict | None = Depends(auth.get_optional_user
         return RedirectResponse("/register", status_code=302)
     # ZERO-LEAK UI: 역할(티어)에 허용된 탭만 서버 템플릿에서 렌더링한다.
     # (enlistments '전입 심사' 탭은 enlistment.review 권한이 있는 company_cmd·battalion_cmd·admin 전용)
-    tabs = rules.tabs_for(user["tier"])
+    tabs = rules.tabs_for(user["tier"], user.get("effective_tier"))
     tab_keys = [t["key"] for t in tabs]
     default_tab = "overview" if "overview" in tab_keys else (tab_keys[0] if tab_keys else "myinfo")
     return templates.TemplateResponse(

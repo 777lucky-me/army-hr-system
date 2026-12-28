@@ -46,7 +46,7 @@
         </a>
         <div class="pubh__act">
           {% if user %}
-            <a class="pubh__user" href="/hq" title="인사행정 대시보드">{{ user.display_name }} <span class="tier-chip tier-{{ user.tier }}">{{ user.tier_label }}</span></a>
+            <a class="pubh__user" href="/hq" title="인사행정 대시보드">{{ user.display_name }} <span class="tier-chip tier-{{ user.effective_tier }}">{{ user.effective_tier_label }}</span></a>
             <button class="pubh__btn pubh__btn--plain" id="logoutBtn" type="button">로그아웃</button>
           {% else %}
             <a class="pubh__btn" href="/login">로그인</a>
@@ -77,7 +77,7 @@
         {% if user %}
           <a class="pubh__drawer-user" href="/hq">
             <span class="me-name">{{ user.display_name }}</span>
-            <span class="me-sub">{{ user.tier_label }} · 인사행정 대시보드</span>
+            <span class="me-sub">{{ user.effective_tier_label }} · 인사행정 대시보드</span>
           </a>
           <button type="button" class="btn btn-outline btn-sm btn-block" data-logout>로그아웃</button>
         {% else %}

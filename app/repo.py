@@ -480,16 +480,47 @@ def login_log(
     )
 
 
-def serialize_user(row: sqlite3.Row) -> dict:
+def _member_position_for_user(conn: sqlite3.Connection, linked_member_id, discord_id: str | None):
+    """로그인 사용자와 연결된 명부 인원의 보직(name·scope)을 조회한다 (auth.self_member_row 와 동일 우선순위)."""
+    sql = (
+        "SELECT m.id AS member_id, p.name AS position_name, p.scope AS position_scope "
+        "FROM members m LEFT JOIN positions p ON p.id = m.position_id "
+    )
+    if linked_member_id:
+        row = conn.execute(sql + "WHERE m.id = ?", (linked_member_id,)).fetchone()
+        if row is not None:
+            return row
+    if discord_id:
+        return conn.execute(sql + "WHERE m.discord_id = ?", (discord_id,)).fetchone()
+    return None
+
+
+def serialize_user(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> dict:
     try:
         guild_roles = json.loads(row["guild_roles"]) if row["guild_roles"] else []
     except ValueError:
         guild_roles = []
     display = row["global_name"] or row["guild_nick"] or row["username"]
     tier = row["tier"]
+    linked_member_id = row["linked_member_id"] if "linked_member_id" in row.keys() else None
+    discord_id = row["discord_id"]
+    position_name = None
+    position_scope = None
+    if tier != "admin":
+        if conn is None:
+            from .db import db as _db
+            with _db() as _conn:
+                mrow = _member_position_for_user(_conn, linked_member_id, discord_id)
+        else:
+            mrow = _member_position_for_user(conn, linked_member_id, discord_id)
+        if mrow is not None:
+            position_name = mrow["position_name"]
+            position_scope = mrow["position_scope"]
+    effective_tier = rules.effective_tier(tier, position_scope, position_name)
+    effective_tier_label = rules.TIER_LABELS.get(effective_tier, effective_tier)
     return {
         "id": row["id"],
-        "discord_id": row["discord_id"],
+        "discord_id": discord_id,
         "username": row["username"],
         "global_name": row["global_name"],
         "guild_nick": row["guild_nick"],
@@ -499,8 +530,12 @@ def serialize_user(row: sqlite3.Row) -> dict:
         "guild_roles": guild_roles,
         "tier": tier,
         "tier_label": rules.TIER_LABELS.get(tier, tier),
-        "permissions": rules.permissions_for(tier),
-        "linked_member_id": row["linked_member_id"] if "linked_member_id" in row.keys() else None,
+        "effective_tier": effective_tier,
+        "effective_tier_label": effective_tier_label,
+        "position_name": position_name,
+        "position_scope": position_scope,
+        "permissions": rules.permissions_for_effective(tier, effective_tier),
+        "linked_member_id": linked_member_id,
         "consented_at": row["consented_at"],
         "consent_version": row["consent_version"],
         "is_demo": bool(row["is_demo"]),

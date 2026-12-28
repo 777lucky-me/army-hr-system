@@ -51,10 +51,10 @@ def _user_from_session(request: Request) -> dict | None:
         return None
     with db() as conn:
         row = conn.execute("SELECT * FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
-    if row is None:
-        request.session.pop("discord_id", None)
-        return None
-    return repo.serialize_user(row)
+        if row is None:
+            request.session.pop("discord_id", None)
+            return None
+        return repo.serialize_user(row, conn)
 
 
 def get_optional_user(request: Request) -> dict | None:
@@ -91,7 +91,7 @@ def require_perm(perm: str):
 
 def require_tiers(*tiers: str):
     def _dep(user: dict = Depends(require_user)) -> dict:
-        if user.get("tier") not in tiers:
+        if (user.get("effective_tier") or user.get("tier")) not in tiers:
             raise ApiError(
                 403,
                 "PERMISSION_DENIED",
@@ -261,7 +261,7 @@ def upsert_user(
             ),
         )
     row = conn.execute("SELECT * FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
-    return repo.serialize_user(row)
+    return repo.serialize_user(row, conn)
 
 
 # ── 로컬 계정 비밀번호 해시 (PBKDF2-HMAC-SHA256 + 랜덤 솔트) ─────────────
