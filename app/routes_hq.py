@@ -2,7 +2,7 @@
 
 역할 티어 5단계
   member        : 본인 정보 조회 · 전입 신청 · 휴가·전출 신청 · 진급 신청
-  hr (인사과)   : + 인원 명부 조회/수정 · 포인트 지급/차감(일일 200P) · 포인트 내역 · 진급 검토/추천
+  hr (인사과)   : + 인원 명부 조회/수정 · 포인트 지급/차감(일일 한도 없음) · 포인트 내역 · 진급 검토/추천
   company_cmd   : + 전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 공지(중대 공지) 작성 · 상벌 추천
   battalion_cmd : 중대장 권한 전체 + 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 제명 · 상벌 심의 · 공지 게시
   admin         : 전체 권한 + 역할/권한 매핑 · 감사 로그 · 접속 기록 · 사용자 권한 관리
@@ -486,7 +486,7 @@ def update_assignment(member_id: int, body: AssignmentBody, request: Request, us
 
 
 # ════════════════════════════════════════════════════════════════════════
-# 포인트 (인사과 · 일일 200P 한도)
+# 포인트 (인사과 · 일일 지급 한도 없음)
 # ════════════════════════════════════════════════════════════════════════
 def _point_dict(r) -> dict:
     d = dict(r)
@@ -555,8 +555,9 @@ def create_point(body: PointBody, request: Request, user: dict = Depends(auth.re
         raise ApiError(400, "REASON_TOO_LONG", "사유는 200자 이내로 입력하십시오.")
     if body.delta == 0:
         raise ApiError(400, "INVALID_DELTA", "포인트 증감 값은 0일 수 없습니다.")
-    if body.delta > rules.DAILY_POINT_LIMIT:
-        raise ApiError(400, "INVALID_DELTA", f"한 번에 지급할 수 있는 최대 포인트는 {rules.DAILY_POINT_LIMIT}P 입니다.")
+    # 일일 지급 한도는 없음 — 악의적/오타 방지용 1회 안전 상한만 유지
+    if body.delta > rules.POINT_MAX_PER_GRANT:
+        raise ApiError(400, "INVALID_DELTA", f"한 번에 지급할 수 있는 최대 포인트는 {rules.POINT_MAX_PER_GRANT}P 입니다.")
     if body.delta < -10000:
         raise ApiError(400, "INVALID_DELTA", "차감 값이 너무 큽니다.")
     category = body.category if body.delta > 0 else "차감"
@@ -566,20 +567,6 @@ def create_point(body: PointBody, request: Request, user: dict = Depends(auth.re
     now = rules.now_utc()
     with db() as conn:
         row = _member_or_404(conn, body.member_id)
-        before = repo.points_summary(conn, body.member_id, now)
-        if body.delta > 0 and before["today_granted"] + body.delta > rules.DAILY_POINT_LIMIT:
-            raise ApiError(
-                409,
-                "DAILY_POINT_LIMIT_EXCEEDED",
-                f"일일 포인트 한도({rules.DAILY_POINT_LIMIT}P)를 초과했습니다. "
-                f"오늘 지급 {before['today_granted']}P · 잔여 {before['remaining_today']}P · 요청 {body.delta}P",
-                extra={
-                    "daily_limit": rules.DAILY_POINT_LIMIT,
-                    "today_granted": before["today_granted"],
-                    "remaining_today": before["remaining_today"],
-                    "requested": body.delta,
-                },
-            )
         cur = conn.execute(
             "INSERT INTO points_ledger(member_id, delta, reason, category, granted_by, created_at) VALUES(?,?,?,?,?,?)",
             (body.member_id, body.delta, reason, category, user["display_name"], rules.iso(now)),

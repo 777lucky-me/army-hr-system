@@ -237,10 +237,10 @@
     {% if 'points' in tab_keys %}
     <!-- 포인트 -->
     <section class="hq-panel" id="panel-points" hidden>
-      <p class="panel-desc">포인트 지급·차감 내역입니다. 지급은 1인 1일 최대 200P로 서버에서 자동 검증됩니다.</p>
+      <p class="panel-desc">포인트 지급·차감 내역입니다. 일일 지급 한도는 없으며, 모든 지급·차감은 서버에 기록·감사됩니다.</p>
       <div class="grid-2">
         <div class="card">
-          <div class="card-head"><h3>포인트 지급 / 차감</h3><span class="chip">일일 200P 한도</span></div>
+          <div class="card-head"><h3>포인트 지급 / 차감</h3><span class="chip">일일 한도 없음</span></div>
           <form id="pointsForm" class="form-grid" autocomplete="off">
             <div class="field full">
               <label for="pointsMember">대상 인원</label>
@@ -248,8 +248,8 @@
             </div>
             <div class="field">
               <label for="pointsDelta">증감 포인트 (P)</label>
-              <input type="number" id="pointsDelta" step="1" min="-10000" max="200" placeholder="예: 50 (차감은 -50)" required>
-              <span class="hint">지급은 +값, 차감은 -값. 한 번에 최대 200P 지급.</span>
+              <input type="number" id="pointsDelta" step="1" min="-10000" max="100000" placeholder="예: 50 (차감은 -50)" required>
+              <span class="hint">지급은 +값, 차감은 -값. 일일 한도 없음 (1회 최대 100,000P).</span>
             </div>
             <div class="field">
               <label for="pointsCategory">분류</label>
@@ -276,7 +276,7 @@
           <div class="stat" style="box-shadow: none;">
             <div class="stat-label">전체 지급 포인트 (오늘)</div>
             <div class="stat-value" id="pointsTodayTotal">—</div>
-            <div class="stat-sub">1인 한도 200P · 서버 기준 KST 자정 초기화</div>
+            <div class="stat-sub">일일 한도 제한 없음 · 서버 기준 KST 자정 집계 초기화</div>
           </div>
           <hr class="card-rule">
           <div class="field">

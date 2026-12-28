@@ -21,7 +21,7 @@
 | **권한** | **5단계 RBAC**: `member` · `hr` · `company_cmd` · `battalion_cmd` · `admin` — **모든 API에서 서버단 강제 검증** |
 | **전입 워크플로우** | `POST /api/hq/enlistments` (단원 신청) → `POST /api/hq/enlistments/{id}/approve\|reject` (**소속 본부 승인권자**: 중대=해당 중대본부, 대대=해당 대대본부, 사단·군사경찰단 직할=단장·사단장급, 군수부대·육군본부·최고지휘부=총괄) → 승인 시 해당 부대·보직·계급으로 **명부 자동 편입 + 감사 로그** |
 | **모션·사운드** | 승인 도장(스탬프) 쾅 오버레이 · 반려 쉐이크 · 카드 스태거 · 숫자 카운트업 · 결산 타이머 펄스 · 토스트 · Web Audio 효과음 + 상단 음소거 토글 |
-| **규칙** | 포인트 **일일 200P 한도** 서버 검증 · 진급 **기간당 2단계** 제한 · 행정결산 목 22:00(1차) / 일 22:00(2차) KST |
+| **규칙** | 포인트 **일일 지급 한도 없음**(1회 100,000P 안전 상한) 서버 검증 · 진급 **기간당 2단계** 제한 · 행정결산 목 22:00(1차) / 일 22:00(2차) KST |
 
 ---
 
@@ -165,7 +165,7 @@ Render 무료 인스턴스는 15분 idle 후 슬립(spin-down)되며 로컬 디�
 | `member.edit` 인원 명부 수정 | | ● | | | ● |
 | `member.position.edit` 보직·부대 변경 | | | ● (중대·소대 범위) | ● (사단·단 제외) | ● |
 | `points.view` 포인트 내역 | | ● | | | ● |
-| `points.grant` **포인트 지급/차감 (일일 200P)** | | ● | | | ● |
+| `points.grant` **포인트 지급/차감 (일일 한도 없음)** | | ● | | | ● |
 | `recommendation.create` 상벌 추천 | | | ● | ● | ● |
 | `recommendation.view` 상벌 추천 조회 | | | ● | ● | ● |
 | `recommendation.review` 상벌 심의 | | | | ● | ● |
@@ -215,7 +215,7 @@ Render 무료 인스턴스는 15분 idle 후 슬립(spin-down)되며 로컬 디�
 | GET | `/api/hq/members` · `/members/{id}` | `roster.view` | 인원 명부 / 상세 |
 | PATCH | `/api/hq/members/{id}` | `member.edit` | 명부 수정 (표시명·태그·핸들·인증·전입일·메모·계급) |
 | PATCH | `/api/hq/members/{id}/assignment` | `member.position.edit` | 보직·소속 부대 변경 (범위 제한) |
-| GET / POST | `/api/hq/points` | `points.view` / `points.grant` | 포인트 내역 / 지급·차감 (**일일 200P 서버 검증**) |
+| GET / POST | `/api/hq/points` | `points.view` / `points.grant` | 포인트 내역 / 지급·차감 (**일일 한도 없음** · 1회 100,000P 안전 상한) |
 | GET | `/api/hq/promotions` | 로그인 | 진급 목록 (단원은 본인 것만) |
 | POST | `/api/hq/promotions` | `promotion.apply` | 진급 신청 (단원은 본인만, 19계급·2단계 제한) |
 | POST | `/api/hq/promotions/{id}/recommend` | `promotion.review` | 인사과 검토·추천 |
@@ -269,7 +269,7 @@ DATABASE_URL="postgresql://<user>:<password>@<host>/<db>?sslmode=require" python
 - 총관리자 티어 부여(hr1→hr, cc1→company_cmd, bc1→battalion_cmd) → 전입 승인으로 정식 편입
 - **5단계 RBAC**: `member`/`hr`/`company_cmd`/`battalion_cmd`/`admin`별 허용·403 검증 (예: `hr` 포인트 OK / 전입승인 403, `company_cmd` 전입승인 OK / 진급 최종승인 403, `battalion_cmd` 진급·전출·제명 OK / 포인트 403)
 - 전입 신청 → 중대장 승인 → 명부 자동 편입 + 감사 로그
-- 포인트 일일 200P 한도 (150 → +60 409 → +50 200 → +1 409 → -30 차감)
+- 포인트 일일 지급 한도 없음 (150 → +60 200 → +500 200 → +40 200 → -30 차감 · 1회 100,001P 400 안전 상한)
 - 진급 19계급 사다리 · 2단계 점프 · 3단계 400 · 기간당 2단계 409 · 인사과 추천 → 대대장 최종 승인
 - 휴가(중대장)·전출(대대장) · 상벌 추천/심의 · 제명 · 공지 · 역할/권한 매핑 · 감사/접속 로그
 - fx.js AudioContext 가드·음소거 토글·스탬프/쉐이크/카운트업 키프레임, 외부 CDN 0, 미치환 Jinja 0
@@ -284,7 +284,7 @@ army-hr-v2/
 │  ├─ main.py            # FastAPI 진입점 (세션 쿠키 army_hr_session · CSRF Origin 가드)
 │  ├─ config.py          # .env 로더 · 4개 DISCORD_*_ROLE_IDS · DATABASE_URL(db_backend)
 │  ├─ seed_data.py       # 대한민국 육군 편제 21 · 보직 24 · 19계급 · 초기 시드 1명(玄雪) · 공지
-│  ├─ rules.py           # 19계급 사다리 · 5단계 RBAC 매트릭스 · 200P · 2단계 · 결산
+│  ├─ rules.py           # 19계급 사다리 · 5단계 RBAC 매트릭스 · 포인트(일일 한도 없음) · 2단계 · 결산
 │  ├─ db.py              # DB 연결(SQLite/Postgres 분기) + 스키마 + 시드 + 역할 매핑 동기화
 │  ├─ pg_compat.py       # Postgres(Neon) psycopg2 → sqlite3 스타일 호환 래퍼 (?→%s · RETURNING id · ILIKE · SERIAL 스키마 변환)
 │  ├─ auth.py            # Discord OAuth2 · PBKDF2 해시 · 티어 판정 · require_perm · DEMO 총관리자

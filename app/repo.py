@@ -253,12 +253,13 @@ def points_summary(conn: sqlite3.Connection, member_id: int, now=None) -> dict:
         "WHERE member_id=? AND delta > 0 AND created_at >= ? AND created_at < ?",
         (member_id, start_iso, end_iso),
     ).fetchone()["s"]
-    remaining = max(0, rules.DAILY_POINT_LIMIT - int(today_granted))
+    # 일일 지급 한도 없음 — today_granted 는 참고용 집계로 유지, daily_limit/remaining_today 는 null 호환
     return {
         "total": int(total),
         "today_granted": int(today_granted),
         "daily_limit": rules.DAILY_POINT_LIMIT,
-        "remaining_today": remaining,
+        "remaining_today": None,
+        "unlimited": rules.DAILY_POINT_LIMIT is None,
     }
 
 

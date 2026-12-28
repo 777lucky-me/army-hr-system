@@ -377,7 +377,7 @@
         ovStat("대기 전입 신청", s.pending_enlistments, "건", "승인 대기", "accent-navy") +
         ovStat("대기 진급 신청", s.pending_promotions, "건", "추천 · 최종 승인 대기", "accent-navy") +
         ovStat("대기 휴가·전출", s.pending_leaves, "건", "승인 대기", "accent-navy") +
-        ovStat("오늘 지급 포인트", s.points_granted_today, "P", "기록 " + s.points_entries_today + "건 · 1인 한도 200P", "accent-ok");
+        ovStat("오늘 지급 포인트", s.points_granted_today, "P", "기록 " + s.points_entries_today + "건 · 일일 한도 없음", "accent-ok");
       runCountUps(root);
       if (Fx) Fx.stagger(root, ".stat");
 
@@ -460,7 +460,9 @@
       }
 
       var p = s.points;
-      var meterPct = Math.min(100, Math.round(p.today_granted / p.daily_limit * 100));
+      var pTodayStat = p.daily_limit
+        ? '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + p.today_granted + "<small>/ " + p.daily_limit + 'P</small></div><div class="meter"><span style="width:' + Math.min(100, Math.round(p.today_granted / p.daily_limit * 100)) + '%"></span></div></div>'
+        : '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value"><span data-count="' + p.today_granted + '">0</span><small>P</small></div><div class="stat-sub">일일 한도 없음</div></div>';
       html += '<div class="card" style="margin-bottom: 16px;">' +
         '<div class="card-head"><h3>' + esc(s.display_name) + (s.server_tag ? ' <span class="chip chip-navy">' + esc(s.server_tag) + "</span>" : "") + " " + A.statusChip(s.status, "member") + "</h3>" +
         rankLabel(s.rank) + "</div>" +
@@ -468,7 +470,7 @@
         '<span class="small muted">' + esc(s.unit_path || "부대 미배속") + "</span></div>" +
         '<div class="stat-grid cols-3" style="margin-top: 10px;">' +
         '<div class="stat"><div class="stat-label">보유 포인트</div><div class="stat-value"><span data-count="' + p.total + '">0</span><small>P</small></div><div class="stat-sub">누적 합계</div></div>' +
-        '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + p.today_granted + "<small>/ " + p.daily_limit + 'P</small></div><div class="meter"><span style="width:' + meterPct + '%"></span></div></div>' +
+        pTodayStat +
         '<div class="stat accent-navy"><div class="stat-label">이번 기간 진급 단계</div><div class="stat-value">' + s.period.steps_used + "<small>/ " + s.period.max_steps + '단계</small></div><div class="stat-sub">' + esc(s.period.period_id) + "</div></div>" +
         "</div>" +
         '<div class="btn-row" style="margin-top: 14px;">' +
@@ -535,7 +537,7 @@
         "<dt>기간 포인트 지급</dt><dd>" + A.fmtNumber(t.points_granted) + "P</dd>" +
         "<dt>진급 단계 사용</dt><dd>승인 " + t.steps_approved + "단계 · 대기 " + t.steps_pending + "단계</dd>" +
         "<dt>대기 진급 신청</dt><dd>" + t.pending_requests + "건</dd>" +
-        "<dt>운영 규칙</dt><dd>일일 200P 한도 · 기간당 최대 2단계 진급 (19계급)</dd>" +
+        "<dt>운영 규칙</dt><dd>포인트 일일 한도 없음 · 기간당 최대 2단계 진급 (19계급)</dd>" +
         "</dl></div>" +
         '<div class="card"><div class="card-head"><h3>이번 주 결산 일정</h3><span class="chip chip-gold">KST</span></div>' +
         sch +
@@ -1036,7 +1038,9 @@
       '<div class="stat-grid cols-3" style="margin-top: 12px;">' +
       (m.points
         ? '<div class="stat"><div class="stat-label">보유 포인트</div><div class="stat-value">' + A.fmtNumber(m.points.total) + '<small>P</small></div><div class="stat-sub">누적 합계</div></div>' +
-          '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + m.points.today_granted + "<small>/ " + m.points.daily_limit + 'P</small></div><div class="meter"><span style="width:' + Math.min(100, Math.round(m.points.today_granted / m.points.daily_limit * 100)) + '%"></span></div></div>'
+          (m.points.daily_limit
+            ? '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + m.points.today_granted + "<small>/ " + m.points.daily_limit + 'P</small></div><div class="meter"><span style="width:' + Math.min(100, Math.round(m.points.today_granted / m.points.daily_limit * 100)) + '%"></span></div></div>'
+            : '<div class="stat accent-ok"><div class="stat-label">오늘 지급</div><div class="stat-value">' + m.points.today_granted + '<small>P</small></div><div class="stat-sub">일일 한도 없음</div></div>')
         : '<div class="stat"><div class="stat-label">포인트</div><div class="stat-value">—</div></div>') +
       '<div class="stat accent-navy"><div class="stat-label">이번 기간 진급 단계</div><div class="stat-value">' + m.period.steps_used + "<small>/ " + m.period.max_steps + '단계</small></div><div class="stat-sub">' + esc(m.period.period_id) + "</div></div>" +
       "</div></div>";
@@ -1196,11 +1200,20 @@
     var meter = $("pointsMeter");
     if (!mb || !mb.points) {
       hintText.textContent = "인원을 선택하세요";
+      meter.hidden = true;
       meter.querySelector("span").style.width = "0%";
       return;
     }
     var used = mb.points.today_granted;
     var limit = mb.points.daily_limit;
+    if (!limit) {
+      hintText.textContent = "오늘 지급 " + used + "P · 일일 한도 없음 (잔액 " + A.fmtNumber(mb.points.total) + "P)";
+      meter.hidden = true;
+      meter.querySelector("span").style.width = "0%";
+      meter.classList.remove("is-over");
+      return;
+    }
+    meter.hidden = false;
     var remain = Math.max(0, limit - used);
     hintText.textContent = "오늘 지급 " + used + "P / " + limit + "P · 잔여 " + remain + "P (잔액 " + A.fmtNumber(mb.points.total) + "P)";
     var pct = Math.min(100, Math.round(used / limit * 100));
@@ -1212,7 +1225,7 @@
     var url = "/api/hq/points?limit=100" + (filter ? "&member_id=" + encodeURIComponent(filter) : "");
     A.api(url).then(function (data) {
       $("pointsTodayTotal").textContent = A.fmtNumber(data.granted_today_total) + " P";
-      $("pointsListInfo").textContent = "총 " + data.total + "건 표시 · 1인 일일 한도 " + data.daily_limit + "P";
+      $("pointsListInfo").textContent = "총 " + data.total + "건 표시 · " + (data.daily_limit ? "1인 일일 한도 " + data.daily_limit + "P" : "일일 지급 한도 없음");
       var tbody = $("pointsTable");
       if (!data.items.length) {
         tbody.innerHTML = '<tr><td colspan="7" class="muted">포인트 내역이 없습니다. 위에서 첫 포인트를 기록해 보세요.</td></tr>';
@@ -1243,7 +1256,7 @@
       btn.disabled = false;
       var s = data.summary;
       if (Fx) Fx.play("point");
-      A.toast((delta > 0 ? "+" : "") + delta + "P 기록 완료 · 오늘 지급 " + s.today_granted + "P / " + s.daily_limit + "P", "ok");
+      A.toast((delta > 0 ? "+" : "") + delta + "P 기록 완료 · 오늘 지급 " + s.today_granted + "P" + (s.daily_limit ? " / " + s.daily_limit + "P" : " (일일 한도 없음)"), "ok");
       $("pointsDelta").value = "";
       $("pointsReason").value = "";
       loadMembersCache(true).then(function () { updatePointsHint(); }).catch(function () {});
@@ -1251,10 +1264,6 @@
       loadSummary();
     }).catch(function (err) {
       btn.disabled = false;
-      if (err.code === "DAILY_POINT_LIMIT_EXCEEDED") {
-        if (Fx) Fx.denied(err.message);
-        return;
-      }
       handleErr(err);
     });
   });

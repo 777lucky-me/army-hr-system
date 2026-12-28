@@ -1,4 +1,4 @@
-"""인사행정 규칙 — 19계급 사다리, 5단계 RBAC 권한 매트릭스, 일일 200P 한도,
+"""인사행정 규칙 — 19계급 사다리, 5단계 RBAC 권한 매트릭스, 포인트 지급(일일 한도 없음),
 기간당 2단계 진급, 행정결산 일정 (KST 기준)."""
 from __future__ import annotations
 
@@ -95,7 +95,9 @@ def tabs_for(tier: str) -> list[dict]:
     return out
 
 
-DAILY_POINT_LIMIT = 200
+# 일일 포인트 지급 한도 없음 (무제한). 1회 입력 안전 상한만 routes_hq.create_point 에서 검사한다.
+DAILY_POINT_LIMIT = None
+POINT_MAX_PER_GRANT = 100000  # 악의적/오타 방지용 1회 안전 상한
 PROMOTION_MAX_STEPS_PER_PERIOD = 2
 
 # 대한민국 육군 공식 계급 19단계
@@ -116,7 +118,7 @@ TIER_LABELS = {
 }
 TIER_DESCRIPTIONS = {
     "member": "본인 정보 조회 · 휴가·전출 신청 · 진급 신청 (가입·전입 신청은 Discord 로그인 직후 전입 신청 페이지에서)",
-    "hr": "포인트 지급/차감(일일 200P 한도) · 포인트 내역 · 인원 명부 수정 · 진급 검토/추천",
+    "hr": "포인트 지급/차감(일일 한도 없음) · 포인트 내역 · 인원 명부 수정 · 진급 검토/추천",
     "company_cmd": "소속 중대 전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 중대 공지 작성 · 상벌 추천",
     "battalion_cmd": "중대장 권한 전체 + 소속 대대 전입 승인/반려 · 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 제명 등록/해제",
     "admin": "전체 권한 + 역할/권한 매핑 · 감사 로그 · 접속 기록 · 공지 게시/삭제",

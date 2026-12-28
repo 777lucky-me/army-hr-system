@@ -12,7 +12,7 @@
   · DEMO 총관리자(초기 시드 1명) 로그인 + 약관 동의 + 세션 쿠키 + CSRF Origin 가드
   · 5단계 RBAC 서버단 강제 검증 (member / hr / company_cmd / battalion_cmd / admin)
   · 전입 신청 → 중대장 승인 → 명부 정식 편입 + 감사 로그
-  · 포인트 일일 200P 한도 · 진급 19계급 사다리 + 기간당 2단계 제한 + 인사과 추천 → 대대장 최종 승인
+  · 포인트 일일 지급 한도 없음(200P 초과·대량 지급 정상) · 진급 19계급 사다리 + 기간당 2단계 제한 + 인사과 추천 → 대대장 최종 승인
   · 휴가(중대장) · 전출(대대장) · 상벌 추천/심의 · 제명 · 공지 · 역할/권한 매핑 · 감사/접속 로그
   · 모션·사운드 자산(fx.js AudioContext 가드 · 음소거 토글 · 스탬프/쉐이크 키프레임)
 종료 시 서버 프로세스와 임시 파일을 정리합니다.
@@ -429,7 +429,7 @@ def main() -> int:
         check("overview: 슬로건 · 대표 편제", ov["server"]["slogan"] == "강한 육군 · 신뢰받는 군사경찰" and ov["server"]["main_unit"] == "제3보병사단 · 군사경찰단")
         sch = ov["settlement"]["upcoming"]
         check("overview: 행정결산 upcoming 4건 · 목/일 22:00 (1차 진급)", len(sch) == 4 and sch[0]["is_first"] and sch[0]["weekday"] == "목" and sch[0]["time"] == "22:00" and sch[1]["weekday"] == "일" and not sch[1]["is_first"], json.dumps(sch[:2], ensure_ascii=False))
-        check("overview: 규칙 200P · 2단계 · 19계급 사다리", ov["rules"]["daily_point_limit"] == 200 and ov["rules"]["promotion_max_steps_per_period"] == 2 and len(ov["rules"]["rank_ladder"]) == 19)
+        check("overview: 규칙 일일 한도 없음(daily_point_limit null) · 2단계 · 19계급 사다리", ov["rules"]["daily_point_limit"] is None and ov["rules"]["promotion_max_steps_per_period"] == 2 and len(ov["rules"]["rank_ladder"]) == 19)
 
         meta = anon.get(base + "/api/public/meta", timeout=10).json()
         check("meta: 5단계 티어 · 권한 매트릭스 25종", len(meta["tiers"]) == 5 and len(meta["permission_matrix"]) == 25, f'{len(meta["tiers"])}/{len(meta["permission_matrix"])}')
@@ -1136,7 +1136,7 @@ def main() -> int:
         check("battalion_cmd: 역할 매핑 / 감사 로그 / 접속 기록 / 사용자 → 403", all(bc.get(base + p, timeout=10).status_code == 403 for p in ["/api/hq/role_mappings", "/api/hq/audit_logs", "/api/hq/login_logs", "/api/hq/users"]))
 
         # ══════════════════════════════════════════════════════════
-        print("\n[6] hr(인사과 · 정인사) — 포인트 200P 한도 · 명부 수정 · 진급 검토/추천 (승인·전입승인은 403)")
+        print("\n[6] hr(인사과 · 정인사) — 포인트 일일 한도 없음 · 명부 수정 · 진급 검토/추천 (승인·전입승인은 403)")
         hr = login_discord_user(base, "hr1")
         me_hr = hr.get(base + "/auth/me", timeout=10).json()["user"]
         check("hr: 권한 목록 = 포인트·명부수정·진급추천·명부조회", set(me_hr["permissions"]) == {
@@ -1160,21 +1160,22 @@ def main() -> int:
         r = hr.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 20}, timeout=10)
         check("hr: 보직 변경 → 403 PERMISSION_DENIED (member.position.edit)", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED")
 
-        # 포인트 일일 200P 한도 (김군경)
+        # 포인트 일일 지급 한도 없음 (김군경) — 200P 초과·대량 지급도 정상 200
         r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 150, "reason": "테스트 활동", "category": "활동"}, timeout=10)
         d = r.json()
-        check("points: +150P 지급 → 200 · 잔여 50P", r.status_code == 200 and d["summary"]["today_granted"] == 150 and d["summary"]["remaining_today"] == 50, json.dumps(d, ensure_ascii=False)[:200])
-        r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 60, "reason": "한도 초과 시도", "category": "활동"}, timeout=10)
-        code, data = err_code(r)
-        check("points: +60P → 409 DAILY_POINT_LIMIT_EXCEEDED (200P 한도)", r.status_code == 409 and code == "DAILY_POINT_LIMIT_EXCEEDED" and data["error"]["today_granted"] == 150 and data["error"]["remaining_today"] == 50, json.dumps(data, ensure_ascii=False))
-        r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 50, "reason": "한도 정확히 채움", "category": "훈련"}, timeout=10)
-        check("points: +50P → 200 (정확히 200P)", r.status_code == 200 and r.json()["summary"]["today_granted"] == 200 and r.json()["summary"]["remaining_today"] == 0)
-        r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 1, "reason": "초과", "category": "활동"}, timeout=10)
-        check("points: +1P → 409 (한도 소진)", r.status_code == 409 and err_code(r)[0] == "DAILY_POINT_LIMIT_EXCEEDED")
+        check("points: +150P 지급 → 200 · 오늘 150P · 한도 없음(daily_limit null)", r.status_code == 200 and d["summary"]["today_granted"] == 150 and d["summary"]["daily_limit"] is None and d["summary"]["remaining_today"] is None and d["summary"].get("unlimited") is True, json.dumps(d, ensure_ascii=False)[:200])
+        r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 60, "reason": "200P 초과 지급", "category": "활동"}, timeout=10)
+        d = r.json()
+        check("points: +60P (200P 초과) → 200 정상 지급 · 오늘 210P", r.status_code == 200 and d["summary"]["today_granted"] == 210, json.dumps(d, ensure_ascii=False)[:200])
+        r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 500, "reason": "한도 없음 확인 500P", "category": "훈련"}, timeout=10)
+        d = r.json()
+        check("points: +500P 대량 지급 → 200 · 오늘 710P", r.status_code == 200 and d["summary"]["today_granted"] == 710, json.dumps(d, ensure_ascii=False)[:200])
+        r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 40, "reason": "추가 지급", "category": "활동"}, timeout=10)
+        check("points: +40P 추가 지급 → 200 (한도 소진 없음) · 오늘 750P", r.status_code == 200 and r.json()["summary"]["today_granted"] == 750 and r.json()["summary"]["remaining_today"] is None)
         r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": -30, "reason": "차감 테스트", "category": "활동"}, timeout=10)
-        check("points: -30P 차감 → 200 · 분류 '차감' · 잔액 170P", r.status_code == 200 and r.json()["entry"]["category"] == "차감" and r.json()["summary"]["total"] == 170, json.dumps(r.json(), ensure_ascii=False)[:200])
-        r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 201, "reason": "일회 초과", "category": "활동"}, timeout=10)
-        check("points: 1회 201P → 400 INVALID_DELTA", r.status_code == 400 and err_code(r)[0] == "INVALID_DELTA")
+        check("points: -30P 차감 → 200 · 분류 '차감' · 잔액 720P", r.status_code == 200 and r.json()["entry"]["category"] == "차감" and r.json()["summary"]["total"] == 720, json.dumps(r.json(), ensure_ascii=False)[:200])
+        r = hr.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 100001, "reason": "안전 상한 초과", "category": "활동"}, timeout=10)
+        check("points: 1회 100,001P → 400 INVALID_DELTA (안전 상한 100,000P)", r.status_code == 400 and err_code(r)[0] == "INVALID_DELTA")
         check("points: delta 0 → 400", hr.post(base + "/api/hq/points", json={"member_id": 1, "delta": 0, "reason": "0"}, timeout=10).status_code == 400)
         r = hr.post(base + "/api/hq/points", json={"member_id": 1, "delta": 10, "reason": " ", "category": "활동"}, timeout=10)
         check("points: 사유 공백 → 400 REASON_REQUIRED", r.status_code == 400 and err_code(r)[0] == "REASON_REQUIRED")
@@ -1183,7 +1184,7 @@ def main() -> int:
         r = hr.post(base + "/api/hq/points", json={"member_id": 999, "delta": 10, "reason": "x"}, timeout=10)
         check("points: 없는 인원 → 404 MEMBER_NOT_FOUND", r.status_code == 404 and err_code(r)[0] == "MEMBER_NOT_FOUND")
         pl = hr.get(base + "/api/hq/points", params={"member_id": soldier1_member_id}, timeout=10).json()
-        check("points 목록: 김군경 3건 · 오늘 200P · 잔액 170P", pl["total"] == 3 and pl["summary"]["today_granted"] == 200 and pl["summary"]["total"] == 170 and pl["granted_today_total"] == 200, json.dumps(pl["summary"]))
+        check("points 목록: 김군경 5건 · 오늘 750P · 잔액 720P · 일일 한도 null", pl["total"] == 5 and pl["summary"]["today_granted"] == 750 and pl["summary"]["total"] == 720 and pl["granted_today_total"] == 750 and pl["daily_limit"] is None and pl["summary"]["daily_limit"] is None, json.dumps(pl["summary"]))
 
         # 진급 목록 (hr · 전체 조회)
         plist = hr.get(base + "/api/hq/promotions", timeout=10).json()
@@ -1275,8 +1276,8 @@ def main() -> int:
               (st["members_total"], st["members_pending"], st["members_active"], st["members_vacation"], st["members_transferred"], st["members_banned"]) == (6, 1, 3, 1, 1, 0), json.dumps(st))
         check("summary: 대기 전입 0 · 대기 진급 0 · 대기 휴가 0 · 대기 상벌 0 · 유효 제명 0",
               (st["pending_enlistments"], st["pending_promotions"], st["pending_leaves"], st["pending_recommendations"], st["active_bans"]) == (0, 0, 0, 0, 0), json.dumps(st))
-        check("summary: 오늘 지급 포인트 200P · 보직 충원 5/29 (군사경찰단장·대대장·인사과장·중대장·군사경찰)",
-              st["points_granted_today"] == 200 and st["positions_filled"] == 5 and st["positions_total"] == 29, json.dumps(st))
+        check("summary: 오늘 지급 포인트 750P · 보직 충원 5/29 (군사경찰단장·대대장·인사과장·중대장·군사경찰)",
+              st["points_granted_today"] == 750 and st["positions_filled"] == 5 and st["positions_total"] == 29, json.dumps(st))
         check("summary: 최근 감사 로그 포함", len(sm["recent_audit"]) > 0)
 
         sc = ad.get(base + "/api/hq/settlement/current", timeout=10).json()
@@ -1315,7 +1316,7 @@ def main() -> int:
 
         # 총관리자 전체 권한 실증
         r = ad.post(base + "/api/hq/points", json={"member_id": soldier2_member_id, "delta": 10, "reason": "총관리자 테스트", "category": "근무"}, timeout=10)
-        check("admin: 포인트 지급 → 200 (오늘 합계 210P)", r.status_code == 200 and ad.get(base + "/api/hq/points", timeout=10).json()["granted_today_total"] == 210)
+        check("admin: 포인트 지급 → 200 (오늘 합계 760P)", r.status_code == 200 and ad.get(base + "/api/hq/points", timeout=10).json()["granted_today_total"] == 760)
         check("admin: 명부 수정 → 200", ad.patch(base + f"/api/hq/members/{soldier1_member_id}", json={"note": "총관리자 메모"}, timeout=10).status_code == 200)
         check("admin: 보직 변경(전체 범위 · 전입 대기 인원 배정) → 200", ad.patch(base + f"/api/hq/members/{soldier2_member_id}/assignment", json={"position_id": 20, "unit_id": 13}, timeout=10).status_code == 200)
         check("admin: GET /hq → 200", ad.get(base + "/hq", timeout=10).status_code == 200)
@@ -2159,8 +2160,8 @@ def main() -> int:
                   json.dumps(self_pg, ensure_ascii=False)[:300])
             pts_pg = self_pg.get("points") or {}
             ledger_pg = self_pg.get("points_ledger") or []
-            check("PG 재시작 후: 포인트 원장 3건·잔액 170P 유지",
-                  pts_pg.get("total") == 170 and pts_pg.get("today_granted") == 200 and len(ledger_pg) == 3,
+            check("PG 재시작 후: 포인트 원장 5건·잔액 720P 유지",
+                  pts_pg.get("total") == 720 and pts_pg.get("today_granted") == 750 and len(ledger_pg) == 5,
                   json.dumps({"summary": pts_pg, "entries": len(ledger_pg)}, ensure_ascii=False))
             promos_pg = self_pg.get("promotions") or []
             leaves_pg = self_pg.get("leaves") or []
