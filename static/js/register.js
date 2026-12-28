@@ -1,65 +1,77 @@
-/* 회원가입 — 계정 생성 + 전입 신청 자동 등록 */
+/* 회원가입(Discord 전용) — Discord 인증 후 계층형 전입 신청 제출 */
 (function () {
   "use strict";
   var A = window.AHR;
-
-  // 희망 부대 · 보직 선택지 (공개 메타)
-  A.api("/api/public/meta").then(function (meta) {
-    var units = meta.units.filter(function (u) { return u.kind !== "root"; });
-    var unitSel = document.getElementById("regUnit");
-    var posSel = document.getElementById("regPosition");
-    if (unitSel) {
-      unitSel.innerHTML = units.map(function (u) {
-        return '<option value="' + u.id + '">' + A.esc(u.name) + " (" + A.esc(u.kind_label) + ")</option>";
-      }).join("");
-    }
-    if (posSel) {
-      posSel.innerHTML = meta.positions.map(function (p) {
-        return '<option value="' + p.id + '">' + A.esc(p.name) + " (" + A.esc(p.scope_label) + ")</option>";
-      }).join("");
-      // 기본 보직: 일반병
-      var general = meta.positions.filter(function (p) { return p.name === "일반병"; })[0];
-      if (general) posSel.value = general.id;
-    }
-  }).catch(function (err) {
-    A.toast("가입 양식을 불러오지 못했습니다: " + err.message, "error");
-  });
-
   var form = document.getElementById("registerForm");
   if (!form) return;
+
+  var unitSel = document.getElementById("regUnit");
+  var batSel = document.getElementById("regBattalion");
+  var compSel = document.getElementById("regCompany");
+  var posSel = document.getElementById("regPosition");
+  var rankSel = document.getElementById("regRank");
+  var summaryEl = document.getElementById("regSummary");
+  var hierarchy = null;
+
+  function renderSummary(sel) {
+    if (!summaryEl) return;
+    if (!sel || !sel.top_unit_id) {
+      summaryEl.textContent = "부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급을 선택하십시오.";
+      return;
+    }
+    var path = [sel.top_unit_name, sel.battalion, sel.company].filter(Boolean).join(" · ");
+    var tail = [sel.position_name, sel.rank].filter(Boolean).join(" · ");
+    summaryEl.innerHTML = "선택: <strong>" + A.esc(path) + "</strong>" + (tail ? " — " + A.esc(tail) : "");
+  }
+
+  // 공개 메타로 계층형 선택기 구성 (부대 → 대대 → 중대 → 직책 → 계급)
+  A.api("/api/public/meta").then(function (meta) {
+    hierarchy = A.bindUnitHierarchy({
+      meta: meta,
+      unit: unitSel,
+      battalion: batSel,
+      company: compSel,
+      position: posSel,
+      rank: rankSel,
+      defaultPositionName: "일반병",
+      defaultRank: "이병",
+      onChange: renderSummary
+    });
+    renderSummary(hierarchy.selection());
+  }).catch(function (err) {
+    A.toast("전입 신청 양식을 불러오지 못했습니다: " + err.message, "error");
+  });
+
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var loginId = document.getElementById("regLoginId").value.trim();
-    var displayName = document.getElementById("regDisplayName").value.trim();
-    var pw = document.getElementById("regPassword").value;
-    var pw2 = document.getElementById("regPassword2").value;
-    var unitId = Number(document.getElementById("regUnit").value);
-    var posId = Number(document.getElementById("regPosition").value);
-    if (!/^[A-Za-z0-9_]{3,20}$/.test(loginId)) { A.toast("아이디는 영문·숫자·밑줄(_) 3~20자로 입력하세요.", "error"); return; }
-    if (!displayName) { A.toast("표시 이름을 입력하세요.", "error"); return; }
-    if (pw.length < 6) { A.toast("비밀번호는 6자 이상이어야 합니다.", "error"); return; }
-    if (pw !== pw2) { A.toast("비밀번호 확인이 일치하지 않습니다.", "error"); return; }
-    if (!unitId) { A.toast("희망 부대를 선택하세요.", "error"); return; }
+    if (!hierarchy) { A.toast("양식을 불러오는 중입니다. 잠시 후 다시 시도하십시오.", "error"); return; }
+    var sel = hierarchy.selection();
+    if (!sel.top_unit_id) { A.toast("부대(보직군)를 선택하십시오.", "error"); return; }
+    if (!sel.battalion) { A.toast("대대를 선택하십시오.", "error"); return; }
+    if (!sel.unit_id) { A.toast("중대를 선택하십시오.", "error"); return; }
+    if (!sel.position_id) { A.toast("배치 보직을 선택하십시오.", "error"); return; }
+    if (!sel.rank) { A.toast("배치 계급을 선택하십시오.", "error"); return; }
 
     var btn = document.getElementById("registerSubmit");
     btn.disabled = true;
-    A.api("/api/auth/register", {
+    A.api("/api/hq/enlistments", {
       method: "POST",
       body: {
-        login_id: loginId,
-        display_name: displayName,
-        password: pw,
-        desired_unit_id: unitId,
-        desired_position_id: posId || null,
+        desired_unit_id: sel.unit_id,
+        battalion: sel.battalion,
+        company: sel.company,
+        desired_position_id: sel.position_id,
+        desired_rank: sel.rank,
         note: document.getElementById("regNote").value.trim() || null
       }
-    }).then(function (data) {
-      if (window.Fx) { window.Fx.play("login"); window.Fx.stamp("입대", displayName); }
-      setTimeout(function () { location.href = data.redirect || "/consent?next=/hq"; }, 900);
+    }).then(function () {
+      if (window.Fx) { window.Fx.play("login"); window.Fx.stamp("전입", sel.top_unit_name || "신청"); }
+      A.toast("전입 신청을 접수했습니다. 중대장 이상의 승인을 기다려 주십시오.", "ok");
+      setTimeout(function () { location.href = "/hq"; }, 900);
     }).catch(function (err) {
       btn.disabled = false;
       if (window.Fx) window.Fx.play("error");
-      A.toast(err.message || "회원가입 실패", "error");
+      A.toast(err.message || "전입 신청 실패", "error");
     });
   });
 })();

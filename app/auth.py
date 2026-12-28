@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 
 import requests
@@ -15,6 +16,11 @@ from .passwords import PBKDF2_ITERATIONS, hash_password, verify_password  # noqa
 
 DISCORD_API = "https://discord.com/api/v10"
 DISCORD_AUTHORIZE = "https://discord.com/oauth2/authorize"
+
+
+def discord_api_base() -> str:
+    """Discord REST 베이스 URL — 테스트/모킹용 DISCORD_API_BASE 환경변수를 우선한다."""
+    return (os.environ.get("DISCORD_API_BASE", "").strip() or DISCORD_API).rstrip("/")
 OAUTH_SCOPES = "identify guilds.members.read"
 CONSENT_VERSION = rules.CONSENT_VERSION
 
@@ -130,7 +136,7 @@ def build_authorize_url(state: str) -> str:
 
 def exchange_code(code: str) -> dict:
     resp = requests.post(
-        f"{DISCORD_API}/oauth2/token",
+        f"{discord_api_base()}/oauth2/token",
         data={
             "client_id": settings.DISCORD_CLIENT_ID,
             "client_secret": settings.DISCORD_CLIENT_SECRET,
@@ -152,7 +158,7 @@ def exchange_code(code: str) -> dict:
 
 def fetch_me(access_token: str) -> dict:
     resp = requests.get(
-        f"{DISCORD_API}/users/@me",
+        f"{discord_api_base()}/users/@me",
         headers={"Authorization": f"Bearer {access_token}"},
         timeout=15,
     )
@@ -164,7 +170,7 @@ def fetch_me(access_token: str) -> dict:
 def fetch_guild_member(access_token: str, guild_id: str) -> dict | None:
     """`/users/@me/guilds/{guild.id}/member` — 길드에 없으면 None."""
     resp = requests.get(
-        f"{DISCORD_API}/users/@me/guilds/{guild_id}/member",
+        f"{discord_api_base()}/users/@me/guilds/{guild_id}/member",
         headers={"Authorization": f"Bearer {access_token}"},
         timeout=15,
     )

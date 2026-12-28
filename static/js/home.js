@@ -75,7 +75,7 @@
       setStat("positions_filled", s.positions_filled + " / " + s.positions_total);
       setStat("positions_sub", "보직 충원율 " + s.position_fill_rate + "% · 공석 " + s.positions_vacant + "종");
       setStat("units", s.units + "개");
-      setStat("units_sub", "대대 " + s.kind_counts.battalion + " · 중대 " + s.kind_counts.company + " · 소대 " + s.kind_counts.platoon + " 외");
+      setStat("units_sub", "대대 " + s.kind_counts.battalion + " · 중대 " + s.kind_counts.company + " · 특수임무대 " + s.kind_counts.detachment + " · 참모부 " + s.kind_counts.staff);
 
       renderCountdown(data.settlement.next_settlement);
       renderSchedule(data.settlement.upcoming);

@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import auth, rules, seed_data
 from .config import settings
+from .db import db
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(settings.BASE_DIR / "templates"))
@@ -85,11 +86,24 @@ def page_login(request: Request, user: dict | None = Depends(auth.get_optional_u
 
 @router.get("/register")
 def page_register(request: Request, user: dict | None = Depends(auth.get_optional_user), next: str = "/hq"):
-    if user and user.get("consented_at"):
-        return RedirectResponse(auth.clean_next(next, "/hq"), status_code=302)
+    """Discord 전용 가입·전입 신청 페이지.
+
+    · 비로그인: 로컬 가입 폼 없이 [Discord로 로그인] 안내 카드만 표시
+    · Discord 로그인 후(명부 미연결): 부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급 계층형 전입 신청 폼
+    · 이미 명부에 연결된 사용자: /hq 로 안내
+    """
+    already_member = False
+    if user is not None:
+        with db() as conn:
+            already_member = auth.self_member_row(conn, user) is not None
+        if already_member and user.get("consented_at"):
+            return RedirectResponse(auth.clean_next(next, "/hq"), status_code=302)
     return templates.TemplateResponse(
         request, "register.html",
-        _ctx(request, user, "login", "회원가입", next_url=auth.clean_next(next, "/hq")),
+        _ctx(request, user, "login", "회원가입",
+             next_url=auth.clean_next(next, "/register"),
+             register_mode=("guest" if user is None else ("already" if already_member else "discord")),
+             already_member=already_member),
     )
 
 

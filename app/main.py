@@ -27,7 +27,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="대한민국 육군 인사행정체계 (ROKA HR v2)",
-    description="제3보병사단 군사경찰단(3사단 군경) 공식 편제 기반 육군 통합 인사행정 포털 API",
+    description="제3보병사단 · 군사경찰단 독립 편제 기반 육군 통합 인사행정 포털 API · Discord 전용 로그인 · 계층형 전입 신청",
     version="2.0.0",
     lifespan=lifespan,
 )

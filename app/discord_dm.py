@@ -220,9 +220,9 @@ def actor_fields(conn, actor: dict | str | None) -> tuple[str | None, str | None
 
 
 def unit_banner(conn, unit_id: int | None) -> str | None:
-    """임베드 description 첫 줄에 표시할 소속 부대명 (예: 제3보병사단 군사경찰단).
+    """임베드 description 첫 줄에 표시할 소속 최상위 부대명 (예: 제3보병사단 · 군사경찰단).
 
-    편제를 거슬러 올라가 군사경찰단(corps)급 부대명을 우선 사용하고,
+    편제를 거슬러 올라가 대한민국 육군(root) 직계의 사단(division)/군사경찰단(corps) 이름을 사용한다.
     없으면 루트를 제외한 최상위 부대명을 사용한다.
     """
     if unit_id is None or conn is None:
@@ -239,9 +239,10 @@ def unit_banner(conn, unit_id: int | None) -> str | None:
         cur = row["parent_id"]
     if not chain:
         return None
-    for row in chain:
-        if row["kind"] == "corps":
-            return row["name"]
+    # chain 은 해당 부대 → 상위 → ... → 루트 순서. 사단/군사경찰단 중 루트에 가장 가까운 것.
+    tops = [r for r in chain if r["kind"] in ("division", "corps")]
+    if tops:
+        return tops[-1]["name"]
     non_root = [r for r in chain if r["kind"] != "root"]
     if non_root:
         return non_root[-1]["name"]

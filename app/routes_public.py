@@ -117,7 +117,8 @@ def meta():
         "positions": positions,
         "units": [
             {"id": u["id"], "slug": u["slug"], "name": u["name"], "name_en": u["name_en"], "parent_id": u["parent_id"],
-             "kind": u["kind"], "kind_label": u["kind_label"], "total_count": u["total_count"]}
+             "kind": u["kind"], "kind_label": u["kind_label"], "sort_order": u["sort_order"],
+             "total_count": u["total_count"]}
             for u in units
         ],
         "tiers": [{"tier": t, "label": rules.TIER_LABELS[t], "description": rules.TIER_DESCRIPTIONS[t]} for t in rules.TIERS],

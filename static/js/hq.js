@@ -20,7 +20,8 @@
     summary: null,
     promoMeta: null,
     leaveMeta: null,
-    rolesData: null
+    rolesData: null,
+    enlistHierarchy: null
   };
 
   function $(id) { return document.getElementById(id); }
@@ -76,7 +77,22 @@
     return A.api("/api/public/meta").then(function (data) {
       state.meta = data;
       fillMetaSelects();
+      initEnlistHierarchy();
       return data;
+    });
+  }
+
+  function initEnlistHierarchy() {
+    if (state.enlistHierarchy || !state.meta || !$("enlistForm")) return;
+    state.enlistHierarchy = A.bindUnitHierarchy({
+      meta: state.meta,
+      unit: $("enlistUnit"),
+      battalion: $("enlistBattalion"),
+      company: $("enlistCompany"),
+      position: $("enlistPosition"),
+      rank: $("enlistRank"),
+      defaultPositionName: "일반병",
+      defaultRank: "이병"
     });
   }
 
@@ -91,24 +107,11 @@
   function fillMetaSelects() {
     var m = state.meta;
     if (!m) return;
-    // 계급 (19)
-    var rankOpts = m.rank_ladder.map(function (r) { return '<option value="' + esc(r) + '">' + esc(r) + "</option>"; }).join("");
-    if ($("enlistRank")) { $("enlistRank").innerHTML = rankOpts; $("enlistRank").value = "이병"; }
-    // 부대 (루트 제외)
+    // 부대 (루트 제외) — 전입 신청 계층형 선택은 A.bindUnitHierarchy 가 담당한다.
     var units = m.units.filter(function (u) { return u.kind !== "root"; });
-    if ($("enlistUnit")) {
-      $("enlistUnit").innerHTML = units.map(function (u) {
-        return '<option value="' + u.id + '">' + esc(u.name) + " (" + esc(u.kind_label) + ")</option>";
-      }).join("");
-    }
     if ($("memberUnitFilter")) {
       $("memberUnitFilter").innerHTML = '<option value="">전체</option>' + units.map(function (u) {
         return '<option value="' + u.id + '">' + esc(u.name) + "</option>";
-      }).join("");
-    }
-    if ($("enlistPosition")) {
-      $("enlistPosition").innerHTML = m.positions.map(function (p) {
-        return '<option value="' + p.id + '">' + esc(p.name) + " (" + esc(p.scope_label) + ")</option>";
       }).join("");
     }
     if ($("pointsCategory")) {
@@ -525,7 +528,7 @@
       $("enlistListInfo").textContent = "총 " + data.total + "건" + (data.can_review ? " · 중대장 이상 승인/반려 가능" : " · 승인은 중대장 이상");
       var tbody = $("enlistTable");
       if (!data.items.length) {
-        tbody.innerHTML = '<tr><td colspan="9" class="muted">전입 신청 기록이 없습니다.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="11" class="muted">전입 신청 기록이 없습니다.</td></tr>';
         return;
       }
       tbody.innerHTML = data.items.map(function (x) {
@@ -543,13 +546,16 @@
         }
         return "<tr data-row=\"" + x.id + "\"><td>" + x.id + "</td><td><strong>" + esc(x.applicant_name) + "</strong>" +
           (x.discord_handle ? '<div class="small muted">@' + esc(x.discord_handle) + "</div>" : "") + "</td>" +
-          "<td>" + esc(x.desired_unit_name || "—") + "</td><td>" + esc(x.desired_position_name || "—") + "</td>" +
+          "<td>" + esc(x.desired_top_unit_name || x.desired_unit_name || "—") + "</td>" +
+          "<td>" + esc(x.desired_battalion || "—") + "</td>" +
+          "<td>" + esc(x.desired_company || "—") + "</td>" +
+          "<td>" + esc(x.desired_position_name || "—") + "</td>" +
           "<td>" + esc(x.desired_rank || "—") + "</td><td>" + esc(x.note || "—") + "</td>" +
           "<td>" + A.statusChip(x.status) + '</td><td class="small">' + esc(x.created_at_kst || A.fmtKST(x.created_at)) + "</td><td>" + actions + "</td></tr>";
       }).join("");
       bindEnlistActions(tbody);
     }).catch(function (err) {
-      $("enlistTable").innerHTML = '<tr><td colspan="9" class="muted">' + esc(err.message) + "</td></tr>";
+      $("enlistTable").innerHTML = '<tr><td colspan="11" class="muted">' + esc(err.message) + "</td></tr>";
     });
   }
 
@@ -584,16 +590,21 @@
 
   on("enlistForm", "submit", function (ev) {
     ev.preventDefault();
+    var sel = state.enlistHierarchy ? state.enlistHierarchy.selection() : null;
+    if (!sel || !sel.top_unit_id) return A.toast("부대(보직군)를 선택하세요.", "error");
+    if (!sel.battalion) return A.toast("대대를 선택하세요.", "error");
+    if (!sel.unit_id) return A.toast("중대를 선택하세요.", "error");
+    if (!sel.position_id) return A.toast("배치 보직을 선택하세요.", "error");
     var payload = {
       applicant_name: $("enlistName").value.trim() || null,
       discord_handle: $("enlistHandle").value.trim() || null,
-      desired_unit_id: Number($("enlistUnit").value),
-      desired_position_id: Number($("enlistPosition").value),
-      desired_rank: $("enlistRank").value || "이병",
+      desired_unit_id: sel.unit_id,
+      battalion: sel.battalion,
+      company: sel.company,
+      desired_position_id: sel.position_id,
+      desired_rank: $("enlistRank").value || sel.rank || "이병",
       note: $("enlistNote").value.trim() || null
     };
-    if (!payload.desired_unit_id) return A.toast("희망 부대를 선택하세요.", "error");
-    if (!payload.desired_position_id) return A.toast("배치 보직을 선택하세요.", "error");
     var btn = $("enlistSubmit");
     btn.disabled = true;
     A.api("/api/hq/enlistments", { method: "POST", body: payload }).then(function () {
@@ -941,8 +952,8 @@
     var positions = meta.positions.slice();
     var units = meta.units.filter(function (u) { return u.kind !== "root"; });
     if (tier === "company_cmd") {
-      positions = positions.filter(function (p) { return p.scope === "company" || p.scope === "platoon"; });
-      units = units.filter(function (u) { return u.kind === "company" || u.kind === "platoon"; });
+      positions = positions.filter(function (p) { return p.scope === "company"; });
+      units = units.filter(function (u) { return u.kind === "company"; });
     } else if (tier === "battalion_cmd") {
       positions = positions.filter(function (p) { return p.scope !== "division" && p.scope !== "corps"; });
     }
@@ -1008,7 +1019,7 @@
       var unitOpts = '<option value="">부대 선택</option>' + ao.units.map(function (u) {
         return '<option value="' + u.id + '"' + (m.unit && m.unit.id === u.id ? " selected" : "") + ">" + esc(u.name) + " (" + esc(u.kind_label) + ")</option>";
       }).join("");
-      var scopeNote = me.tier === "company_cmd" ? "중대장은 중대·소대급 보직/부대만 변경할 수 있습니다." :
+      var scopeNote = me.tier === "company_cmd" ? "중대장은 중대급 보직/부대만 변경할 수 있습니다." :
         me.tier === "battalion_cmd" ? "대대장은 사단·군사경찰단 보직을 제외한 모든 보직(중대장 임명 포함)을 변경할 수 있습니다." :
         "총관리자는 모든 보직·부대를 변경할 수 있습니다.";
       html += '<div class="card card-tight" style="margin-bottom: 14px;"><h3 style="font-size: 1rem;">보직 · 소속 부대 변경</h3>' +
@@ -1047,7 +1058,7 @@
     }
     if (m.enlistments && m.enlistments.length) {
       html += '<div class="small muted" style="margin: 12px 0 4px;">전입</div>' + m.enlistments.map(function (x) {
-        return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>#' + x.id + " " + esc(x.desired_unit_name || "") + " · " + esc(x.desired_position_name || "") + " · " + esc(x.desired_rank || "") + "</span>" + A.statusChip(x.status) + "</div>";
+        return '<div class="row small" style="justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line-2);"><span>#' + x.id + " " + esc(x.desired_unit_path || x.desired_unit_name || "") + " · " + esc(x.desired_position_name || "") + " · " + esc(x.desired_rank || "") + "</span>" + A.statusChip(x.status) + "</div>";
       }).join("");
     }
     html += "</div>";

@@ -48,7 +48,7 @@
     {% if 'overview' in tab_keys %}
     <!-- 개요 -->
     <section class="hq-panel" id="panel-overview">
-      <p class="panel-desc">제3보병사단 군사경찰단 인사행정 현황입니다.</p>
+      <p class="panel-desc">제3보병사단 · 군사경찰단 인사행정 현황입니다.</p>
       <div class="stat-grid cols-5" id="ovStats">
         <div class="stat"><div class="stat-label">불러오는 중…</div><div class="stat-value">—</div></div>
       </div>
@@ -93,10 +93,32 @@
     {% if 'enlistments' in tab_keys %}
     <!-- 전입 -->
     <section class="hq-panel" id="panel-enlistments" hidden>
-      <p class="panel-desc">전입 신청입니다. 접수된 신청은 심사를 거쳐 부대·보직·계급이 확정됩니다.</p>
+      <p class="panel-desc">전입 신청입니다. 부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급 순서로 선택해 신청하고, 접수된 신청은 심사를 거쳐 확정됩니다.</p>
       <div class="card" style="margin-bottom: 18px;">
-        <div class="card-head"><h3>전입 신청</h3></div>
+        <div class="card-head"><h3>전입 신청</h3><span class="chip">부대 → 대대 → 중대 → 직책 → 계급</span></div>
         <form id="enlistForm" class="form-grid cols-3" autocomplete="off">
+          <div class="field">
+            <label for="enlistUnit">부대 (보직군)</label>
+            <select id="enlistUnit" required></select>
+          </div>
+          <div class="field">
+            <label for="enlistBattalion">대대</label>
+            <select id="enlistBattalion" required></select>
+          </div>
+          <div class="field">
+            <label for="enlistCompany">중대</label>
+            <select id="enlistCompany"></select>
+          </div>
+          <div class="field">
+            <label for="enlistPosition">배치 보직</label>
+            <select id="enlistPosition" required></select>
+            <span class="hint">선택한 부대 단계에 맞는 직책만 표시됩니다.</span>
+          </div>
+          <div class="field">
+            <label for="enlistRank">배치 계급</label>
+            <select id="enlistRank"></select>
+            <span class="hint">신규 입대 기본 계급은 이병입니다.</span>
+          </div>
           <div class="field">
             <label for="enlistName">이름 (명부 표시명)</label>
             <input type="text" id="enlistName" maxlength="60" required placeholder="예: 玄雪 (j.fxz)">
@@ -106,21 +128,8 @@
             <input type="text" id="enlistHandle" maxlength="60" placeholder="예: j.fxz">
           </div>
           <div class="field">
-            <label for="enlistRank">배치 계급</label>
-            <select id="enlistRank"></select>
-            <span class="hint">신규 입대 기본 계급은 이병입니다.</span>
-          </div>
-          <div class="field">
-            <label for="enlistUnit">희망 부대</label>
-            <select id="enlistUnit" required></select>
-          </div>
-          <div class="field">
-            <label for="enlistPosition">배치 보직</label>
-            <select id="enlistPosition" required></select>
-          </div>
-          <div class="field">
             <label for="enlistNote">지원 사유 / 각오</label>
-            <input type="text" id="enlistNote" maxlength="200" placeholder="예: 3사단 군경으로 복무하겠습니다.">
+            <input type="text" id="enlistNote" maxlength="200" placeholder="예: 군사경찰단 제1대대 1중대에서 복무하겠습니다.">
           </div>
           <div class="full btn-row">
             <button class="btn btn-primary" type="submit" id="enlistSubmit">전입 신청</button>
@@ -130,8 +139,8 @@
       <div class="card-head"><h3>전입 신청 목록</h3><span class="small muted" id="enlistListInfo"></span></div>
       <div class="table-wrap">
         <table class="data">
-          <thead><tr><th>#</th><th>신청자</th><th>희망 부대</th><th>배치 보직</th><th>배치 계급</th><th>사유</th><th>상태</th><th>신청</th><th>처리</th></tr></thead>
-          <tbody id="enlistTable"><tr><td colspan="9" class="muted">불러오는 중…</td></tr></tbody>
+          <thead><tr><th>#</th><th>신청자</th><th>부대</th><th>대대</th><th>중대</th><th>배치 보직</th><th>배치 계급</th><th>사유</th><th>상태</th><th>신청</th><th>처리</th></tr></thead>
+          <tbody id="enlistTable"><tr><td colspan="11" class="muted">불러오는 중…</td></tr></tbody>
         </table>
       </div>
     </section>

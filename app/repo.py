@@ -15,7 +15,7 @@ STATUS_LABELS = {
     "banned": "제명",
 }
 
-VALID_UNIT_KINDS = ("root", "headquarters", "division", "command", "corps", "staff", "detachment", "battalion", "company", "platoon")
+VALID_UNIT_KINDS = ("root", "headquarters", "division", "command", "corps", "staff", "detachment", "battalion", "company")
 
 
 def rows_to_list(rows) -> list[dict]:
@@ -85,6 +85,63 @@ def unit_chain(conn: sqlite3.Connection, unit_id: int | None) -> list[dict]:
 
 def unit_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM units ORDER BY sort_order, id").fetchall()
+
+
+def resolve_enlist_path(conn: sqlite3.Connection, unit_id: int | None) -> dict | None:
+    """전입 신청용 계층 경로 해석 — 부대(보직군) → 대대 단계 → 중대 → 배치 보직 scope.
+
+    · 최상위 부대는 대한민국 육군(root) 직계의 사단(division)/군사경찰단(corps)만 허용한다.
+    · 소대(platoon) 단계는 계층에 포함하지 않는다.
+    · 반환: {top, battalion, company, unit, scope, path} (해석 불가면 None)
+    """
+    if unit_id is None:
+        return None
+    chain: list[sqlite3.Row] = []
+    seen: set[int] = set()
+    cur: int | None = int(unit_id)
+    while cur is not None and cur not in seen:
+        seen.add(cur)
+        row = conn.execute("SELECT * FROM units WHERE id = ?", (cur,)).fetchone()
+        if row is None:
+            return None
+        chain.append(row)
+        cur = row["parent_id"]
+    chain.reverse()
+    if len(chain) < 2 or chain[0]["kind"] != "root":
+        return None
+    top = chain[1]
+    if top["kind"] not in seed_data.SELECTABLE_TOP_KINDS:
+        return None
+    unit = chain[-1]
+    if unit["kind"] not in ("division", "corps", "command", "staff", "detachment", "battalion", "company"):
+        return None
+    battalion = next((r for r in chain if r["kind"] in seed_data.BATTALION_STEP_KINDS), None)
+    company = next((r for r in chain if r["kind"] == "company"), None)
+    if company is not None:
+        scope = "company"
+    elif battalion is not None:
+        parent = next((r for r in chain if r["id"] == battalion["parent_id"]), None)
+        scope = seed_data.unit_position_scope(battalion["kind"], parent["kind"] if parent is not None else None)
+    else:
+        scope = seed_data.unit_position_scope(unit["kind"], None)
+    if scope is None:
+        return None
+    parts = [top["name"]]
+    if battalion is not None and battalion["id"] != top["id"]:
+        parts.append(battalion["name"])
+    if company is not None and company["id"] != (battalion["id"] if battalion is not None else None):
+        parts.append(company["name"])
+    return {
+        "top": top,
+        "battalion": battalion,
+        "company": company,
+        "unit": unit,
+        "scope": scope,
+        "path": " · ".join(parts),
+        "top_name": top["name"],
+        "battalion_name": battalion["name"] if battalion is not None else None,
+        "company_name": company["name"] if company is not None else None,
+    }
 
 
 def _children_map(conn: sqlite3.Connection) -> dict[int | None, list[sqlite3.Row]]:
@@ -305,7 +362,7 @@ def unit_payload(conn: sqlite3.Connection, unit: sqlite3.Row) -> dict:
 
 
 def org_tree(conn: sqlite3.Connection) -> dict:
-    """조직도 트리 — 대한민국 육군 → [육군본부, 제3보병사단 → (사단 본부, 군사경찰단 → ...)]."""
+    """조직도 트리 — 대한민국 육군 → [육군본부, 제3보병사단 → 대대 → 중대, 군사경찰단 → 본부·인사과·특수임무대·대대 → 중대]."""
     units = [unit_payload(conn, u) for u in unit_rows(conn)]
     by_id = {u["id"]: {**u, "children": []} for u in units}
     root = None
@@ -333,7 +390,7 @@ def org_tree(conn: sqlite3.Connection) -> dict:
             "position_summary": position_summary(conn),
             "kind_counts": {
                 k: sum(1 for u in field_units if u["kind"] == k)
-                for k in ("battalion", "company", "platoon", "detachment", "staff")
+                for k in ("battalion", "company", "detachment", "staff")
             },
         },
     }

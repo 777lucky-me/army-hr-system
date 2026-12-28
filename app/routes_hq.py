@@ -400,7 +400,7 @@ class AssignmentBody(BaseModel):
 @router.patch("/members/{member_id}/assignment")
 def update_assignment(member_id: int, body: AssignmentBody, request: Request, user: dict = Depends(auth.require_perm("member.position.edit"))):
     """보직·소속 부대 변경.
-    company_cmd : 현재 중대·소대 소속 인원 + 중대/소대급 보직(소대장·분대장·군사경찰·일반병·중대장·부중대장·행보관)만.
+    company_cmd : 현재 중대 소속 인원 + 중대급 보직(군사경찰·일반병·중대장·부중대장·행보관)만.
     battalion_cmd : 사단·군사경찰단 보직을 제외한 모든 보직 (중대장 임명·보직 변경 포함).
     admin : 전체.
     """
@@ -435,13 +435,13 @@ def update_assignment(member_id: int, body: AssignmentBody, request: Request, us
 
         if tier == "company_cmd":
             if cur_pos is not None and cur_pos["scope"] not in seed_data.COMPANY_SCOPE_POSITIONS:
-                raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대·소대급 보직자만 변경할 수 있습니다. (대상: 중대장 이상 보직)")
+                raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대급 보직자만 변경할 수 있습니다. (대상: 중대장 이상 보직)")
             if cur_unit is not None and cur_unit["kind"] not in seed_data.COMPANY_SCOPE_UNIT_KINDS:
-                raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대·소대 소속 인원만 변경할 수 있습니다.")
+                raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대 소속 인원만 변경할 수 있습니다.")
             if new_pos is not None and new_pos["scope"] not in seed_data.COMPANY_SCOPE_POSITIONS:
-                raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대·소대급 보직만 부여할 수 있습니다.")
+                raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대급 보직만 부여할 수 있습니다.")
             if new_unit is not None and new_unit["kind"] not in seed_data.COMPANY_SCOPE_UNIT_KINDS:
-                raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대·소대 부대만 지정할 수 있습니다.")
+                raise ApiError(403, "PERMISSION_DENIED", "중대장은 중대 부대만 지정할 수 있습니다.")
         elif tier == "battalion_cmd":
             if cur_pos is not None and cur_pos["scope"] in ("division", "corps"):
                 raise ApiError(403, "PERMISSION_DENIED", "대대장은 사단·군사경찰단 보직자를 변경할 수 없습니다.")
@@ -839,17 +839,93 @@ def _enlistment_dict(r) -> dict:
     return d
 
 
+def _row_get(r, key, default=None):
+    try:
+        return r[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+
+
 def _enlistment_with_names(conn, r) -> dict:
     d = _enlistment_dict(r)
     unit = conn.execute("SELECT id, name FROM units WHERE id=?", (r["desired_unit_id"],)).fetchone() if r["desired_unit_id"] else None
     pos = conn.execute("SELECT id, name FROM positions WHERE id=?", (r["desired_position_id"],)).fetchone() if r["desired_position_id"] else None
+    path = repo.resolve_enlist_path(conn, r["desired_unit_id"])
     d["desired_unit_name"] = unit["name"] if unit else None
     d["desired_position_name"] = pos["name"] if pos else None
     d["desired_rank_info"] = repo.rank_dict(r["desired_rank"])
+    # 계층형 신청 정보: 부대(보직군) · 대대 · 중대 · 직책 · 배치 계급
+    d["desired_top_unit_id"] = path["top"]["id"] if path else None
+    d["desired_top_unit_name"] = path["top_name"] if path else None
+    d["desired_battalion"] = _row_get(r, "battalion") or (path["battalion_name"] if path else None)
+    d["desired_company"] = _row_get(r, "company") or (path["company_name"] if path else None)
+    d["desired_unit_path"] = path["path"] if path else (unit["name"] if unit else None)
     if r["created_member_id"]:
         m = conn.execute("SELECT display_name FROM members WHERE id=?", (r["created_member_id"],)).fetchone()
         d["created_member_name"] = m["display_name"] if m else None
     return d
+
+
+def _enlist_detail_line(payload: dict) -> str:
+    """DM·감사 로그용 한 줄: 부대 · 대대 · 중대 · 직책 · 배치 계급."""
+    parts = [
+        payload.get("desired_top_unit_name") or payload.get("desired_unit_name") or "",
+        payload.get("desired_battalion") or "",
+        payload.get("desired_company") or "",
+        payload.get("desired_position_name") or "",
+        payload.get("desired_rank") or "",
+    ]
+    out: list[str] = []
+    for p in parts:
+        if p and p not in out:
+            out.append(p)
+    return " · ".join(out)
+
+
+def _validate_enlist_selection(conn, desired_unit_id, desired_position_id, desired_rank, battalion=None, company=None):
+    """계층형 전입 선택 검증 — 부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급.
+
+    · unit 은 대한민국 육군 직계의 제3보병사단/군사경찰단 산하 부대여야 한다.
+    · 보직 scope 가 선택한 부대 단계(사단/군사경찰단/본부·참모부·특수임무대/대대/중대)와 일치해야 한다.
+    · battalion/company 문자열을 보냈으면 실제 편제 경로와 일치해야 한다.
+    """
+    unit = conn.execute("SELECT * FROM units WHERE id = ?", (desired_unit_id,)).fetchone()
+    if unit is None:
+        raise ApiError(400, "UNKNOWN_UNIT", "존재하지 않는 부대입니다.")
+    path = repo.resolve_enlist_path(conn, desired_unit_id)
+    if path is None:
+        raise ApiError(400, "INVALID_UNIT", "제3보병사단 또는 군사경찰단 산하의 부대·대대·중대만 선택할 수 있습니다.")
+    if battalion is not None:
+        sent = (battalion or "").strip()
+        expected = path["battalion_name"] or ""
+        if sent != expected:
+            raise ApiError(400, "INVALID_UNIT_PATH", "선택한 부대의 대대 정보가 편제와 일치하지 않습니다.")
+    if company is not None:
+        sent_c = (company or "").strip()
+        expected_c = path["company_name"] or ""
+        if sent_c != expected_c:
+            raise ApiError(400, "INVALID_UNIT_PATH", "선택한 부대의 중대 정보가 편제와 일치하지 않습니다.")
+    if desired_position_id is not None:
+        pos = conn.execute("SELECT * FROM positions WHERE id = ?", (desired_position_id,)).fetchone()
+        if pos is None:
+            raise ApiError(400, "UNKNOWN_POSITION", "존재하지 않는 배치 보직입니다.")
+    else:
+        pos = conn.execute("SELECT * FROM positions WHERE name = ?", (seed_data.DEFAULT_ENLIST_POSITION,)).fetchone()
+        if pos is None:
+            pos = conn.execute("SELECT * FROM positions ORDER BY sort_order DESC LIMIT 1").fetchone()
+    if pos is None:
+        raise ApiError(400, "UNKNOWN_POSITION", "배치 보직을 선택하십시오.")
+    if pos["scope"] != path["scope"]:
+        raise ApiError(
+            400,
+            "POSITION_UNIT_MISMATCH",
+            "선택한 부대·대대·중대에 배치할 수 없는 보직입니다. 부대 단계에 맞는 직책을 선택하십시오.",
+            extra={"unit_scope": path["scope"], "position_scope": pos["scope"]},
+        )
+    rank = (desired_rank or "").strip() or seed_data.DEFAULT_ENLIST_RANK
+    if rank not in rules.RANK_SET:
+        raise ApiError(400, "INVALID_RANK", "배치 계급은 대한민국 육군 공식 19계급(이병~대장) 중 하나여야 합니다.")
+    return unit, pos, rank, path
 
 
 @router.get("/enlistments")
@@ -876,47 +952,60 @@ class EnlistmentBody(BaseModel):
     applicant_name: str | None = None
     discord_handle: str | None = None
     desired_unit_id: int
-    desired_position_id: int
+    desired_position_id: int | None = None
     desired_rank: str | None = None
+    battalion: str | None = None
+    company: str | None = None
     note: str | None = None
 
 
 @router.post("/enlistments")
 def create_enlistment(body: EnlistmentBody, request: Request, user: dict = Depends(auth.require_perm("enlistment.apply"))):
+    """계층형 전입 신청 — 부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급."""
     name = (body.applicant_name or "").strip() or user["display_name"]
     if len(name) > 60:
         raise ApiError(400, "NAME_TOO_LONG", "이름은 60자 이내로 입력하십시오.")
-    rank = (body.desired_rank or "").strip() or "이병"
-    if rank not in rules.RANK_SET:
-        raise ApiError(400, "INVALID_RANK", "배치 계급은 대한민국 육군 공식 19계급(이병~대장) 중 하나여야 합니다.")
     now = rules.now_utc()
     with db() as conn:
-        unit = conn.execute("SELECT * FROM units WHERE id = ?", (body.desired_unit_id,)).fetchone()
-        if unit is None:
-            raise ApiError(400, "UNKNOWN_UNIT", "존재하지 않는 희망 부대입니다.")
-        if unit["kind"] == "root":
-            raise ApiError(400, "INVALID_UNIT", "최상위 루트 부대에는 전입할 수 없습니다.")
-        pos = conn.execute("SELECT * FROM positions WHERE id = ?", (body.desired_position_id,)).fetchone()
-        if pos is None:
-            raise ApiError(400, "UNKNOWN_POSITION", "존재하지 않는 배치 보직입니다.")
+        unit, pos, rank, path = _validate_enlist_selection(
+            conn, body.desired_unit_id, body.desired_position_id, body.desired_rank,
+            battalion=body.battalion, company=body.company,
+        )
         pending = conn.execute(
             "SELECT id FROM enlistments WHERE applicant_discord_id=? AND status='pending'", (user["discord_id"],)
         ).fetchone()
         if pending:
             raise ApiError(409, "ENLISTMENT_PENDING", "이미 처리 대기 중인 전입 신청이 있습니다.")
+        handle = (body.discord_handle or "").strip() or (user.get("username") or None)
+        # Discord 신규 사용자: 전입 대기 명부 행을 만들고 계정과 연결한다(승인 시 그 행을 정식 편입).
+        linked_row = auth.self_member_row(conn, user)
+        member_id = linked_row["id"] if linked_row is not None else None
+        if linked_row is None:
+            cur_m = conn.execute(
+                "INSERT INTO members(display_name, server_nickname, discord_handle, discord_id, joined_at, status, rank, "
+                "position_id, unit_id, note, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (name, None, handle, user["discord_id"], None, "pending", seed_data.DEFAULT_ENLIST_RANK,
+                 None, None, "입대 — 전입 승인 대기", rules.iso(now)),
+            )
+            member_id = cur_m.lastrowid
+            conn.execute("UPDATE users SET linked_member_id = ? WHERE id = ?", (member_id, user["id"]))
+            user = {**user, "linked_member_id": member_id}
         cur = conn.execute(
             "INSERT INTO enlistments(applicant_user_id, applicant_discord_id, applicant_name, discord_handle, "
-            "desired_unit_id, desired_position_id, desired_rank, note, status, created_at) "
-            "VALUES(?,?,?,?,?,?,?,?, 'pending', ?)",
-            (user["id"], user["discord_id"], name, (body.discord_handle or "").strip() or None,
-             body.desired_unit_id, body.desired_position_id, rank, (body.note or "").strip() or None, rules.iso(now)),
+            "desired_unit_id, battalion, company, desired_position_id, desired_rank, note, status, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?, 'pending', ?)",
+            (user["id"], user["discord_id"], name, handle,
+             unit["id"], path["battalion_name"], path["company_name"], pos["id"], rank,
+             (body.note or "").strip() or "전입 신청", rules.iso(now)),
         )
         eid = cur.lastrowid
         repo.audit(conn, user, "enlistment.request", "enlistment", eid,
-                   {"applicant": name, "unit": unit["name"], "position": pos["name"], "rank": rank}, _ip(request))
+                   {"applicant": name, "unit": path["path"], "top_unit": path["top_name"],
+                    "battalion": path["battalion_name"], "company": path["company_name"],
+                    "position": pos["name"], "rank": rank, "member_id": member_id}, _ip(request))
         r = conn.execute("SELECT * FROM enlistments WHERE id=?", (eid,)).fetchone()
         d = _enlistment_with_names(conn, r)
-    return {"ok": True, "enlistment": d}
+    return {"ok": True, "enlistment": d, "member_id": member_id}
 
 
 class EnlistmentReviewBody(BaseModel):
@@ -987,10 +1076,15 @@ def approve_enlistment(enlistment_id: int, body: EnlistmentReviewBody, request: 
             "UPDATE enlistments SET status='approved', reviewed_by=?, reviewed_at=?, review_note=?, created_member_id=? WHERE id=?",
             (user["display_name"], now, (body.note or "").strip() or None, member_id, enlistment_id),
         )
+        _path = repo.resolve_enlist_path(conn, unit_id)
         repo.audit(
             conn, user, action, "enlistment", enlistment_id,
             {"enlistment_id": enlistment_id, "member_id": member_id, "member": e["applicant_name"],
-             "unit": unit["name"], "position": pos["name"], "rank": rank, "new_member": created,
+             "unit": _path["path"] if _path else unit["name"],
+             "top_unit": _path["top_name"] if _path else unit["name"],
+             "battalion": _path["battalion_name"] if _path else None,
+             "company": _path["company_name"] if _path else None,
+             "position": pos["name"], "rank": rank, "new_member": created,
              "note": body.note},
             _ip(request),
         )
@@ -999,9 +1093,9 @@ def approve_enlistment(enlistment_id: int, body: EnlistmentReviewBody, request: 
         payload = _enlistment_with_names(conn, r)
         payload["created_member_id"] = member_id
         member_payload = repo.member_brief(conn, m)
-    # ── 봇 DM: 전입 승인 (초록, 부대·보직·계급) ──
+    # ── 봇 DM: 전입 승인 (초록, 부대·대대·중대·보직·계급) ──
     _enl_note = (body.note or "").strip()
-    _enl_detail = f"{unit['name']} · {pos['name']} · {rank}" + (f" · {_enl_note}" if _enl_note else "")
+    _enl_detail = _enlist_detail_line(payload) + (f" · {_enl_note}" if _enl_note else "")
     _notify(lambda nconn: discord_dm.send_enlistment_dm(
         nconn, settings, payload,
         title="승인", color=discord_dm.COLOR_APPROVE, detail=_enl_detail,
@@ -1030,10 +1124,7 @@ def reject_enlistment(enlistment_id: int, body: ReviewBody, request: Request,
         payload = _enlistment_with_names(conn, r)
     # ── 봇 DM: 전입 반려 (빨강) ──
     _enl_note = (body.note or "").strip()
-    _enl_detail = " · ".join(
-        x for x in [payload.get("desired_unit_name") or "", payload.get("desired_position_name") or "",
-                    payload.get("desired_rank") or ""] if x
-    )
+    _enl_detail = _enlist_detail_line(payload)
     if _enl_note:
         _enl_detail = f"{_enl_detail} · {_enl_note}" if _enl_detail else _enl_note
     _notify(lambda nconn: discord_dm.send_enlistment_dm(

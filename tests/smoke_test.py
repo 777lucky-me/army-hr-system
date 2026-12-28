@@ -30,9 +30,11 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
@@ -125,16 +127,91 @@ def wait_ready(base: str, proc: subprocess.Popen, timeout: float = 25.0) -> bool
     return False
 
 
+OAUTH_CODES: dict = {}
+OAUTH_IDS: dict = {}
+_next_oauth_id = [910000000000000000]
+
+
+class _RegResp:
+    def __init__(self, status_code: int, data: dict, text: str = ""):
+        self.status_code = status_code
+        self._data = data or {}
+        self.text = text or json.dumps(self._data, ensure_ascii=False)
+
+    def json(self):
+        return self._data
+
+
+def _oauth_id(login_id: str) -> str:
+    if login_id in OAUTH_IDS:
+        return OAUTH_IDS[login_id]
+    _next_oauth_id[0] += 1
+    OAUTH_IDS[login_id] = str(_next_oauth_id[0])
+    return OAUTH_IDS[login_id]
+
+
+def discord_login(base: str, session: requests.Session, code: str, next_url: str = "/hq"):
+    """Discord OAuth2 흐름 재현: /auth/discord 로 state 발급 → 가짜 Discord API 로 callback."""
+    r = session.get(base + "/auth/discord", params={"next": next_url}, allow_redirects=False, timeout=10)
+    loc = r.headers.get("location", "")
+    state = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query).get("state", [""])[0]
+    r2 = session.get(base + "/auth/discord/callback", params={"code": code, "state": state},
+                     allow_redirects=False, timeout=10)
+    return r2
+
+
 def register(base: str, login_id: str, display_name: str, password: str, unit_id: int,
-             position_id: int | None = None, note: str | None = None) -> tuple[requests.Session, requests.Response]:
+             position_id: int | None = None, note: str | None = None,
+             battalion: str | None = None, company: str | None = None, rank: str | None = None):
+    """Discord 전용 가입 재현: Discord OAuth 로그인 → 약관 동의 → 계층형 전입 신청."""
+    did = _oauth_id(login_id)
+    code = f"code-{login_id}"
+    OAUTH_CODES[code] = {"id": did, "username": login_id, "global_name": display_name, "avatar": None}
     s = requests.Session()
-    body = {"login_id": login_id, "display_name": display_name, "password": password, "desired_unit_id": unit_id}
+    r = discord_login(base, s, code, "/register")
+    if r.status_code in (302, 307) and "/consent" in r.headers.get("location", ""):
+        s.post(base + "/api/consent", json={"agree": True}, timeout=10)
+    body = {"applicant_name": display_name, "desired_unit_id": unit_id}
     if position_id is not None:
         body["desired_position_id"] = position_id
+    if battalion is not None:
+        body["battalion"] = battalion
+    if company is not None:
+        body["company"] = company
+    if rank is not None:
+        body["desired_rank"] = rank
     if note:
         body["note"] = note
-    r = s.post(base + "/api/auth/register", json=body, timeout=10)
-    return s, r
+    re_ = s.post(base + "/api/hq/enlistments", json=body, timeout=10)
+    user = None
+    try:
+        user = s.get(base + "/auth/me", timeout=10).json().get("user")
+    except Exception:
+        pass
+    if re_.status_code == 200:
+        j = re_.json()
+        data = {
+            "ok": True, "user": user, "member_id": j.get("member_id"),
+            "enlistment_id": (j.get("enlistment") or {}).get("id"),
+            "enlistment": j.get("enlistment"),
+            "redirect": "/consent?next=/hq",
+        }
+        return s, _RegResp(200, data)
+    try:
+        data = re_.json()
+    except ValueError:
+        data = {}
+    return s, _RegResp(re_.status_code, data, re_.text)
+
+
+def login_discord_user(base: str, login_id: str, consent: bool = True) -> requests.Session:
+    code = f"code-{login_id}"
+    assert code in OAUTH_CODES, f"no oauth code for {login_id}"
+    s = requests.Session()
+    r = discord_login(base, s, code, "/hq")
+    if consent and r.status_code in (302, 307) and "/consent" in r.headers.get("location", ""):
+        s.post(base + "/api/consent", json={"agree": True}, timeout=10)
+    return s
 
 
 def login_local(base: str, login_id: str, password: str, consent: bool = True) -> requests.Session:
@@ -214,6 +291,55 @@ def main() -> int:
     port = free_port()
     base = f"http://127.0.0.1:{port}"
 
+    # 가짜 Discord OAuth2 API 서버 (테스트 전용) — 실제 OAuth2 코드 경로를 그대로 통과한다.
+    OAUTH_CODES.clear()
+    OAUTH_IDS.clear()
+    OAUTH_IDS.update({
+        "soldier1": "900000000000000001", "soldier2": "900000000000000002",
+        "hr1": "900000000000000003", "cc1": "900000000000000004", "bc1": "900000000000000005",
+        "postpg": "900000000000000099",
+    })
+
+    class _FakeOAuth(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _json(self, code, payload):
+            raw = json.dumps(payload).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_POST(self):
+            ln = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(ln).decode("utf-8") if ln else ""
+            if self.path.endswith("/oauth2/token"):
+                q = urllib.parse.parse_qs(body)
+                code = (q.get("code") or [""])[0]
+                if code in OAUTH_CODES:
+                    self._json(200, {"access_token": "tok:" + code, "token_type": "Bearer", "scope": "identify"})
+                else:
+                    self._json(400, {"error": "invalid_grant"})
+            else:
+                self._json(404, {"message": "Not Found"})
+
+        def do_GET(self):
+            if self.path.endswith("/users/@me"):
+                auth = self.headers.get("Authorization", "")
+                code = auth.replace("Bearer tok:", "") if auth.startswith("Bearer tok:") else ""
+                if code in OAUTH_CODES:
+                    self._json(200, OAUTH_CODES[code])
+                else:
+                    self._json(401, {"message": "401: Unauthorized"})
+            else:
+                self._json(404, {"message": "Not Found"})
+
+    oauth_srv = ThreadingHTTPServer(("127.0.0.1", 0), _FakeOAuth)
+    threading.Thread(target=oauth_srv.serve_forever, daemon=True).start()
+    oauth_api = f"http://127.0.0.1:{oauth_srv.server_address[1]}/api/v10"
+
     main_dsn = ""
     if PG_MODE:
         PG_SCHEMA_PREFIX = f"army_hr_smoke_{os.getpid()}_{int(time.time()) % 1000000}"
@@ -225,8 +351,8 @@ def main() -> int:
         "DATABASE_URL": main_dsn,
         "DEMO_MODE": "true",
         "SESSION_SECRET": "test-secret-key-for-smoke-test-0123456789",
-        "DISCORD_CLIENT_ID": "",
-        "DISCORD_CLIENT_SECRET": "",
+        "DISCORD_CLIENT_ID": "test-client-id",
+        "DISCORD_CLIENT_SECRET": "test-client-secret",
         "DISCORD_GUILD_ID": "",
         "DISCORD_OWNER_ID": "",
         "DISCORD_REDIRECT_URI": f"{base}/auth/discord/callback",
@@ -237,7 +363,7 @@ def main() -> int:
         "DISCORD_BOT_TOKEN": "",
         "SITE_URL": "",
         "DISCORD_DM_MOCK_FILE": "",
-        "DISCORD_API_BASE": "",
+        "DISCORD_API_BASE": oauth_api,
         "PYTHONUNBUFFERED": "1",
     })
     log_path = tmpdir / "server.log"
@@ -261,35 +387,46 @@ def main() -> int:
             print(f"서버 기동 완료: {base}  (임시 DB: {db_path})")
 
         # ══════════════════════════════════════════════════════════
-        print("\n[1] 공개 페이지 · 공개 API (초기 시드 1명 · 19계급 · 24보직 · 3사단 군경 편제)")
+        print("\n[1] 공개 페이지 · 공개 API (초기 시드 1명 · 19계급 · 21보직 · 제3보병사단/군사경찰단 분리 편제 · 소대 없음)")
         anon = requests.Session()
         r = anon.get(base + "/", timeout=10)
         check("GET / → 200 + 대한민국 육군 브랜드", r.status_code == 200 and "대한민국 육군" in r.text and "국제평화지원단" not in r.text)
-        for path in ["/news", "/news/1", "/guide", "/org", "/units/army", "/units/3div", "/units/mp",
-                     "/units/mp_1bn", "/units/mp_1bn_1co_1pl", "/lookup", "/login", "/register", "/terms", "/terms?tab=privacy"]:
+        for path in ["/news", "/news/1", "/guide", "/org", "/units/army", "/units/3div", "/units/3div_1bn", "/units/3div_1bn_1co",
+                     "/units/mp", "/units/mp_1bn", "/units/mp_1bn_1co", "/lookup", "/login", "/register", "/terms", "/terms?tab=privacy"]:
             rr = anon.get(base + path, timeout=10)
             check(f"GET {path} → 200", rr.status_code == 200, f"({rr.status_code})")
         reg_html = anon.get(base + "/register", timeout=10).text
-        check("GET /register: 회원가입 양식(아이디·표시 이름·비밀번호·희망 부대)", all(k in reg_html for k in ['id="regLoginId"', 'id="regDisplayName"', 'id="regPassword"', 'id="regUnit"', 'id="regPosition"']))
+        check("GET /register (비로그인): 로컬 아이디/비밀번호 가입 폼 제거 · Discord 로그인 CTA 카드만 표시",
+              all(k in reg_html for k in ['id="registerDiscordBtn"', '/auth/discord', "Discord로 로그인"]) and
+              all(k not in reg_html for k in ['id="regLoginId"', 'id="regPassword"', 'type="password"']))
+        check("GET /register (비로그인): 계층형 선택 폼은 Discord 인증 후 열림", 'id="registerForm"' not in reg_html)
         r = anon.get(base + "/hq", allow_redirects=False, timeout=10)
         check("GET /hq (비로그인) → /login 리다이렉트", r.status_code in (302, 307) and "/login?next=/hq" in r.headers.get("location", ""), r.headers.get("location", ""))
         r = anon.get(base + "/auth/discord", allow_redirects=False, timeout=10)
-        check("GET /auth/discord (OAuth 미설정·DEMO) → /login?notice=demo", r.status_code in (302, 307) and "/login?notice=demo" in r.headers.get("location", ""))
+        loc_disc = r.headers.get("location", "")
+        check("GET /auth/discord → Discord OAuth2 authorize 리다이렉트 (client_id·state 포함)",
+              r.status_code in (302, 307) and loc_disc.startswith("https://discord.com/oauth2/authorize") and "client_id=test-client-id" in loc_disc and "state=" in loc_disc, loc_disc[:160])
         login_html = anon.get(base + "/login", timeout=10).text
-        check("로그인 페이지: 자체 로그인 폼 + 회원가입 버튼 + 디스코드 로그인 병행", all(k in login_html for k in ['id="localLoginForm"', 'id="loginId"', 'id="loginPassword"', 'href="/register', '/auth/discord', "회원가입"]))
+        check("로그인 페이지: 메인 UI는 'Discord로 로그인' 단일 버튼 중심 (lg-discord-main)",
+              'id="discordLoginBtn"' in login_html and "Discord로 로그인" in login_html and "/auth/discord" in login_html and "lg-discord-main" in login_html)
+        check("로그인 페이지: 관리자 비상 로컬 로그인은 접이식 details(lg-admin-emergency) 안에만 숨김",
+              'id="adminEmergency"' in login_html and '<details class="lg-admin-emergency"' in login_html and 'id="localLoginForm"' in login_html)
         check("로그인 페이지(DEMO): 초기 시드 총관리자 1버튼만 (다른 역할 데모 버튼 없음)", login_html.count("data-demo-tier=") == 1 and 'data-demo-tier="admin"' in login_html)
 
         ov = anon.get(base + "/api/public/overview", timeout=10).json()
         st = ov["stats"]
         check("overview: 초기 구성원 = 시드 1명뿐 (전원 재적)", st["members"] == 1 and st["members_active"] == 1, str(st))
         check("overview: 공식 계급 19단계 · 6개 계급군", st["ranks_total"] == 19 and st["rank_groups"] == 6, str(st))
-        check("overview: 공식 보직 24종 · 충원 1 · 공석 23 · 충원율 4.2%",
-              (st["positions_total"], st["positions_filled"], st["positions_vacant"], st["position_fill_rate"]) == (24, 1, 23, 4.2), str(st))
-        check("overview: 편제 21개 부대 (대대 2 · 중대 4 · 소대 8 · 특수임무대 1 · 참모부 1)",
-              st["units"] == 21 and st["kind_counts"] == {"battalion": 2, "company": 4, "platoon": 8, "detachment": 1, "staff": 1}, str(st.get("kind_counts")))
+        check("overview: 공식 보직 21종(소대 단계 제외) · 충원 1 · 공석 20 · 충원율 4.8%",
+              (st["positions_total"], st["positions_filled"], st["positions_vacant"], st["position_fill_rate"]) == (21, 1, 20, 4.8), str(st))
+        check("overview: 편제 19개 부대 (대대 4 · 중대 8 · 특수임무대 1 · 참모부 1 · 소대 0)",
+              st["units"] == 19 and st["kind_counts"] == {"battalion": 4, "company": 8, "detachment": 1, "staff": 1}, str(st.get("kind_counts")))
         check("overview: 지휘부 보직 6 (충원 1 = 군사경찰단장)", (st["command_positions"], st["command_filled"]) == (6, 1), str(st))
-        check("overview: 편제 부대 표본 = 제3보병사단 군사경찰단", any(u["slug"] == "mp" and u["name"] == "제3보병사단 군사경찰단" for u in ov["units"]))
-        check("overview: 슬로건 · 대표 편제", ov["server"]["slogan"] == "강한 육군 · 신뢰받는 군사경찰" and ov["server"]["main_unit"] == "제3보병사단 군사경찰단")
+        check("overview: 군사경찰단은 독립 최상위 부대(제3보병사단과 분리) · 이름 '군사경찰단'",
+              any(u["slug"] == "mp" and u["name"] == "군사경찰단" and u["parent_id"] == 1 and u["kind"] == "corps" for u in ov["units"])
+              and any(u["slug"] == "3div" and u["name"] == "제3보병사단" and u["parent_id"] == 1 for u in ov["units"]))
+        check("overview: 소대(platoon) 부대·'소대' 명칭 완전 제외", all(u["kind"] != "platoon" and "소대" not in u["name"] for u in ov["units"]))
+        check("overview: 슬로건 · 대표 편제", ov["server"]["slogan"] == "강한 육군 · 신뢰받는 군사경찰" and ov["server"]["main_unit"] == "제3보병사단 · 군사경찰단")
         sch = ov["settlement"]["upcoming"]
         check("overview: 행정결산 upcoming 4건 · 목/일 22:00 (1차 진급)", len(sch) == 4 and sch[0]["is_first"] and sch[0]["weekday"] == "목" and sch[0]["time"] == "22:00" and sch[1]["weekday"] == "일" and not sch[1]["is_first"], json.dumps(sch[:2], ensure_ascii=False))
         check("overview: 규칙 200P · 2단계 · 19계급 사다리", ov["rules"]["daily_point_limit"] == 200 and ov["rules"]["promotion_max_steps_per_period"] == 2 and len(ov["rules"]["rank_ladder"]) == 19)
@@ -297,7 +434,13 @@ def main() -> int:
         meta = anon.get(base + "/api/public/meta", timeout=10).json()
         check("meta: 5단계 티어 · 권한 매트릭스 25종", len(meta["tiers"]) == 5 and len(meta["permission_matrix"]) == 25, f'{len(meta["tiers"])}/{len(meta["permission_matrix"])}')
         check("meta: 티어 라벨 = 단원·인사과·중대장·대대장·총관리자", [t["label"] for t in meta["tiers"]] == ["단원", "인사과", "중대장", "대대장", "총관리자"])
-        check("meta: 보직 24 · 부대 22(root 포함)", len(meta["positions"]) == 24 and len(meta["units"]) == 22)
+        check("meta: 보직 21 · 부대 20(root 포함) · 소대 없음", len(meta["positions"]) == 21 and len(meta["units"]) == 20
+              and all(u["kind"] != "platoon" for u in meta["units"]))
+        check("meta: 최상위 보직군(사단·군사경찰단) = 제3보병사단 · 군사경찰단 (parent=루트)",
+              [u["name"] for u in meta["units"] if u["parent_id"] == 1 and u["kind"] in ("division", "corps")] == ["제3보병사단", "군사경찰단"])
+        check("meta: 군사경찰·일반병 scope = company (소대 scope 없음)",
+              all(p["scope"] == "company" for p in meta["positions"] if p["name"] in ("군사경찰", "일반병"))
+              and all(p["scope"] != "platoon" for p in meta["positions"]))
 
         ranks = anon.get(base + "/api/public/ranks", timeout=10).json()
         check("ranks: 이병~대장 19단계 순서", ranks["total"] == 19 and ranks["ladder"][0] == "이병" and ranks["ladder"][-1] == "대장"
@@ -309,32 +452,43 @@ def main() -> int:
         positions = anon.get(base + "/api/public/positions", timeout=10).json()
         pos_names = [p["name"] for p in positions["items"]]
         need_pos = {"사단장", "부사단장", "참모장", "주임원사", "군사경찰단장", "부단장", "대대장", "부대대장", "대대 주임원사",
-                    "중대장", "부중대장", "행보관", "소대장", "부소대장", "분대장", "인사과장", "인사담당관", "교관", "수사관",
+                    "중대장", "부중대장", "행보관", "인사과장", "인사담당관", "교관", "수사관",
                     "작전장교", "특수임무대장", "특수임무요원", "군사경찰", "일반병"}
-        check("positions: 공식 보직 24종 모두 포함", positions["total"] == 24 and need_pos <= set(pos_names), f"missing={need_pos - set(pos_names)}")
-        check("positions: 충원 1 · 공석 23", (positions["summary"]["filled"], positions["summary"]["vacant"]) == (1, 23), str(positions["summary"]))
+        check("positions: 공식 보직 21종 모두 포함", positions["total"] == 21 and need_pos <= set(pos_names), f"missing={need_pos - set(pos_names)}")
+        check("positions: 소대장·부소대장·분대장 등 소대급 보직 제외", not ({"소대장", "부소대장", "분대장"} & set(pos_names)) and not any(p["scope"] == "platoon" for p in positions["items"]))
+        check("positions: 충원 1 · 공석 20", (positions["summary"]["filled"], positions["summary"]["vacant"]) == (1, 20), str(positions["summary"]))
         p_mp = [p for p in positions["items"] if p["name"] == "군사경찰단장"][0]
         check("positions: 군사경찰단장 보유자 玄雪 (중령)", p_mp["filled"] and p_mp["holders"][0]["display_name"] == "玄雪 (j.fxz)" and p_mp["holders"][0]["rank"] == "중령", json.dumps(p_mp, ensure_ascii=False)[:300])
         check("positions: 사단장 공석", not [p for p in positions["items"] if p["name"] == "사단장"][0]["filled"])
-        check("positions: 대대 주임원사·부소대장·작전장교 = 22~24번", [p["name"] for p in positions["items"] if p["id"] in (22, 23, 24)] == ["대대 주임원사", "부소대장", "작전장교"])
+        check("positions: 대대 주임원사(22)·작전장교(24) 유지 · 23번(부소대장) 제거", [p["name"] for p in positions["items"] if p["id"] in (22, 24)] == ["대대 주임원사", "작전장교"] and not [p for p in positions["items"] if p["id"] in (12, 13, 23)])
 
         units = anon.get(base + "/api/public/units", timeout=10).json()
-        check("units: root 제외 21개 · 트리 루트=대한민국 육군", units["total"] == 21 and units["tree"]["slug"] == "army" and units["tree"]["name"] == "대한민국 육군", str(units["total"]))
-        check("units: 대한민국 육군 하위 = 육군본부 · 제3보병사단", [c["slug"] for c in units["tree"]["children"]] == ["army_hq", "3div"], str([c["slug"] for c in units["tree"]["children"]]))
+        check("units: root 제외 19개 · 트리 루트=대한민국 육군", units["total"] == 19 and units["tree"]["slug"] == "army" and units["tree"]["name"] == "대한민국 육군", str(units["total"]))
+        check("units: 대한민국 육군 하위 = 육군본부 · 제3보병사단 · 군사경찰단 (3사단·군경 분리 최상위)",
+              [c["slug"] for c in units["tree"]["children"]] == ["army_hq", "3div", "mp"], str([c["slug"] for c in units["tree"]["children"]]))
         ud = anon.get(base + "/api/public/units/mp", timeout=10).json()
-        check("units/mp: 하위 5개 (본부·인사과·특수임무대·제1대대·제2대대)", [c["slug"] for c in ud["children"]] == ["mp_hq", "mp_hr", "mp_smu", "mp_1bn", "mp_2bn"], str([c["slug"] for c in ud["children"]]))
+        check("units/mp: 군사경찰단 독립 편제 · 상위=대한민국 육군 · 하위 5개 (본부·인사과·특수임무대·제1대대·제2대대)",
+              ud["parent"]["slug"] == "army" and [c["slug"] for c in ud["children"]] == ["mp_hq", "mp_hr", "mp_smu", "mp_1bn", "mp_2bn"], str(ud.get("parent")))
         check("units/mp: 전체 인원 1명", ud["unit"]["total_count"] == 1, str(ud["unit"]["total_count"]))
+        ud3 = anon.get(base + "/api/public/units/3div", timeout=10).json()
+        check("units/3div: 제3보병사단 독립 편제 · 하위 (본부·제1대대·제2대대) · 군사경찰단 미포함",
+              ud3["parent"]["slug"] == "army" and [c["slug"] for c in ud3["children"]] == ["3div_hq", "3div_1bn", "3div_2bn"]
+              and all(c["slug"] != "mp" for c in ud3["children"]), str([c["slug"] for c in ud3["children"]]))
         ud1 = anon.get(base + "/api/public/units/mp_1bn", timeout=10).json()
         check("units/mp_1bn: 하위 중대 2개 (1중대·2중대)", [c["slug"] for c in ud1["children"]] == ["mp_1bn_1co", "mp_1bn_2co"])
         udc = anon.get(base + "/api/public/units/mp_1bn_1co", timeout=10).json()
-        check("units/mp_1bn_1co: 하위 소대 2개", [c["kind"] for c in udc["children"]] == ["platoon", "platoon"])
+        check("units/mp_1bn_1co: 중대 하위에 소대 없음 (children 0)", udc["children"] == [] and udc["unit"]["name"] == "1중대")
+        ud31 = anon.get(base + "/api/public/units/3div_1bn_1co", timeout=10).json()
+        check("units/3div_1bn_1co: 제3보병사단 제1대대 1중대 · 소대 없음", ud31["children"] == [] and [u["name"] for u in ud31["chain"]] == ["대한민국 육군", "제3보병사단", "제1대대", "1중대"])
         check("units/없는부대 → 404", anon.get(base + "/api/public/units/nope", timeout=10).status_code == 404)
 
         org = anon.get(base + "/api/public/org", timeout=10).json()
         cp = org["org"]["command_positions"]
         cmdr = [p for p in cp if p["position_id"] == 5][0]
         check("org: 군사경찰단장 보유자 玄雪", cmdr["filled"] and cmdr["holders"][0]["display_name"] == "玄雪 (j.fxz)", json.dumps(cmdr, ensure_ascii=False))
-        check("org: 부단장 공석 · 보직 24종 반환", not [p for p in cp if p["position_id"] == 6][0]["filled"] and len(org["positions"]) == 24)
+        check("org: 부단장 공석 · 보직 21종 반환 · 조직도에 소대 없음",
+              not [p for p in cp if p["position_id"] == 6][0]["filled"] and len(org["positions"]) == 21
+              and "소대" not in json.dumps(org["org"]["root"], ensure_ascii=False))
 
         news = anon.get(base + "/api/public/news", timeout=10).json()
         check("news: 공개 공지 2건", news["total"] == 2, str(news["total"]))
@@ -348,7 +502,8 @@ def main() -> int:
         lk = anon.get(base + "/api/public/lookup", params={"q": "玄雪"}, timeout=10).json()
         item = lk["items"][0] if lk["items"] else {}
         check("lookup '玄雪' → 1명 · 중령 · 군사경찰단장", lk["total"] == 1 and item.get("rank") == "중령" and (item.get("position") or {}).get("name") == "군사경찰단장", json.dumps(item, ensure_ascii=False)[:300])
-        check("lookup '玄雪': 소속 = 3사단 군사경찰단(본부) 체인", [u["name"] for u in item.get("unit_chain", [])] == ["대한민국 육군", "제3보병사단", "제3보병사단 군사경찰단", "군사경찰단 본부"], str(item.get("unit_chain")))
+        check("lookup '玄雪': 소속 = 군사경찰단(독립 최상위) · 군사경찰단 본부 체인",
+              [u["name"] for u in item.get("unit_chain", [])] == ["대한민국 육군", "군사경찰단", "군사경찰단 본부"], str(item.get("unit_chain")))
         check("lookup '玄雪': 제명 아님 · 디스코드 ID 비공개", item.get("is_banned") is False and "discord_id" not in item and "discord_handle" not in item)
         check("lookup 서버 닉네임 'ggcro101' → 1명", anon.get(base + "/api/public/lookup", params={"q": "ggcro101"}, timeout=10).json()["total"] == 1)
         rq = anon.get(base + "/api/public/lookup", params={"q": "玄"}, timeout=10)
@@ -360,56 +515,100 @@ def main() -> int:
         check("GET /api/hq/summary (비로그인) → 401 AUTH_REQUIRED", r.status_code == 401 and err_code(r)[0] == "AUTH_REQUIRED")
 
         # ══════════════════════════════════════════════════════════
-        print("\n[2] 자체 회원가입 (이병·member 계정 + 전입 신청 자동 등록) · 자체 로그인 · member 검증")
-        # 유효성 검사
-        _, r = register(base, "ab", "짧은아이디", "pass1234", 11)
-        check("register: 아이디 2자 → 400 INVALID_LOGIN_ID", r.status_code == 400 and err_code(r)[0] == "INVALID_LOGIN_ID")
-        _, r = register(base, "한글아이디", "한글", "pass1234", 11)
-        check("register: 한글 아이디 → 400 INVALID_LOGIN_ID", r.status_code == 400 and err_code(r)[0] == "INVALID_LOGIN_ID")
-        _, r = register(base, "soldier0", "", "pass1234", 11)
-        check("register: 표시 이름 공백 → 400 DISPLAY_NAME_REQUIRED", r.status_code == 400 and err_code(r)[0] == "DISPLAY_NAME_REQUIRED")
-        _, r = register(base, "soldier0", "홍길동", "123", 11)
-        check("register: 비밀번호 3자 → 400 WEAK_PASSWORD", r.status_code == 400 and err_code(r)[0] == "WEAK_PASSWORD")
-        _, r = register(base, "soldier0", "홍길동", "pass1234", 1)
-        check("register: 루트 부대 → 400 INVALID_UNIT", r.status_code == 400 and err_code(r)[0] == "INVALID_UNIT")
-        _, r = register(base, "soldier0", "홍길동", "pass1234", 999)
-        check("register: 없는 부대 → 400 UNKNOWN_UNIT", r.status_code == 400 and err_code(r)[0] == "UNKNOWN_UNIT")
-        _, r = register(base, "soldier0", "홍길동", "pass1234", 11, 999)
-        check("register: 없는 보직 → 400 UNKNOWN_POSITION", r.status_code == 400 and err_code(r)[0] == "UNKNOWN_POSITION")
+        print("\n[2] Discord 전용 가입·로그인 · 계층형 전입 신청 (부대→대대→중대→배치 보직→배치 계급) · 로컬 가입 차단")
 
-        # 단원 1: 김군경 (1중대 1소대 · 군사경찰)
-        member, r = register(base, "soldier1", "김군경", "pass1234", 11, 20, "3사단 군경으로 복무하겠습니다.")
-        d = r.json()
-        check("register: 김군경 가입 → 200 · member 티어 · 이병 · /consent 리다이렉트",
-              r.status_code == 200 and d["user"]["tier"] == "member" and d["user"]["tier_label"] == "단원" and d["user"]["auth_type"] == "local"
-              and d["user"]["linked_member_id"] == d["member_id"] and d["redirect"].startswith("/consent"), json.dumps(d, ensure_ascii=False)[:300])
-        soldier1_member_id = d["member_id"]
-        soldier1_enl = d["enlistment_id"]
+        # (a) 로컬 회원가입 API 완전 차단
+        r = anon.post(base + "/api/auth/register", json={"login_id": "soldier0", "display_name": "홍길동", "password": "pass1234", "desired_unit_id": 10, "desired_position_id": 20}, timeout=10)
+        check("POST /api/auth/register (로컬 일반 가입) → 403 LOCAL_SIGNUP_DISABLED", r.status_code == 403 and err_code(r)[0] == "LOCAL_SIGNUP_DISABLED", f"{r.status_code} {r.text[:150]}")
+        r = anon.post(base + "/api/auth/register", json={}, timeout=10)
+        check("POST /api/auth/register 빈 본문도 → 403 LOCAL_SIGNUP_DISABLED", r.status_code == 403 and err_code(r)[0] == "LOCAL_SIGNUP_DISABLED")
+
+        # (b) OAuth 콜백 오류 처리
+        bad_s = requests.Session()
+        r = bad_s.get(base + "/auth/discord/callback", params={"code": "x", "state": "wrong"}, allow_redirects=False, timeout=10)
+        check("OAuth callback 잘못된 state → /login?error=invalid_state", r.status_code in (302, 307) and "/login?error=invalid_state" in r.headers.get("location", ""), r.headers.get("location", ""))
+        r = bad_s.get(base + "/auth/discord/callback", params={"error": "access_denied"}, allow_redirects=False, timeout=10)
+        check("OAuth callback 디스코드 거부 → /login?error=discord_denied", r.status_code in (302, 307) and "/login?error=discord_denied" in r.headers.get("location", ""))
+
+        # (c) 신규 Discord 사용자: /auth/discord?next=/hq → callback → /consent?next=/register
+        OAUTH_CODES["code-soldier1"] = {"id": OAUTH_IDS["soldier1"], "username": "soldier1", "global_name": "김군경", "avatar": None}
+        member = requests.Session()
+        r = discord_login(base, member, "code-soldier1", "/hq")
+        loc = r.headers.get("location", "")
+        check("Discord 신규 로그인 → 약관 동의(/consent?next=/register)로 안내",
+              r.status_code in (302, 307) and "/consent?" in loc and "register" in loc, loc)
+        me0 = member.get(base + "/auth/me", timeout=10).json()
+        check("Discord 로그인 직후: 로그인됨 · 미동의 · member 권한 3종 · discord_id 숫자 ID · linked_member 미연결",
+              me0["logged_in"] and not me0["consented"] and me0["user"]["permissions"] == ["enlistment.apply", "leave.apply", "promotion.apply"]
+              and me0["user"]["discord_id"] == OAUTH_IDS["soldier1"] and me0["user"]["auth_type"] == "discord"
+              and me0["user"]["linked_member_id"] is None, json.dumps(me0.get("user"), ensure_ascii=False)[:300])
         check("register: 세션 쿠키 army_hr_session 발급", "army_hr_session" in member.cookies.get_dict())
-        check("register: 응답에 비밀번호·해시 미노출", "pass1234" not in json.dumps(d) and "password_hash" not in json.dumps(d))
-        me = member.get(base + "/auth/me", timeout=10).json()
-        check("auth/me: 로그인됨 · 미동의 · member 권한 3종", me["logged_in"] and not me["consented"] and me["user"]["permissions"] == ["enlistment.apply", "leave.apply", "promotion.apply"], str(me["user"]["permissions"]))
         r = member.get(base + "/hq", allow_redirects=False, timeout=10)
         check("GET /hq (미동의) → /consent 리다이렉트", r.status_code in (302, 307) and "/consent?next=/hq" in r.headers.get("location", ""), r.headers.get("location", ""))
+        reg_disc_html = member.get(base + "/register", timeout=10).text
+        check("Discord 로그인 후 /register: 계층형 전입 신청 폼 열림 (부대/대대/중대/배치 보직/배치 계급) + 로컬 가입 필드 없음",
+              all(k in reg_disc_html for k in ['id="registerForm"', 'id="regUnit"', 'id="regBattalion"', 'id="regCompany"', 'id="regPosition"', 'id="regRank"'])
+              and all(k not in reg_disc_html for k in ['id="regLoginId"', 'id="regPassword"', 'type="password"']), reg_disc_html[:200])
+        check("공용 JS: 계층형 선택기 bindUnitHierarchy 존재 (소대 없이 부대→대대→중대→직책→계급)",
+              "bindUnitHierarchy" in member.get(base + "/static/js/common.js", timeout=10).text and "company" in member.get(base + "/static/js/common.js", timeout=10).text)
         r = member.post(base + "/api/consent", json={"agree": False}, timeout=10)
         check("동의 거부 → 400 CONSENT_REQUIRED", r.status_code == 400 and err_code(r)[0] == "CONSENT_REQUIRED")
         r = member.post(base + "/api/consent", json={"agree": True}, timeout=10)
         check("동의 → 200 · consented_at 저장", r.status_code == 200 and r.json().get("consented_at"))
+
+        # (d) 계층형 전입 신청 서버 검증
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 1, "desired_position_id": 20}, timeout=10)
+        check("전입 검증: 루트 부대 → 400 INVALID_UNIT", r.status_code == 400 and err_code(r)[0] == "INVALID_UNIT", r.text[:200])
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 2, "desired_position_id": 20}, timeout=10)
+        check("전입 검증: 육군본부(보직군 아님) → 400 INVALID_UNIT", r.status_code == 400 and err_code(r)[0] == "INVALID_UNIT")
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 999, "desired_position_id": 20}, timeout=10)
+        check("전입 검증: 없는 부대 → 400 UNKNOWN_UNIT", r.status_code == 400 and err_code(r)[0] == "UNKNOWN_UNIT")
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 10, "desired_position_id": 999}, timeout=10)
+        check("전입 검증: 없는 배치 보직 → 400 UNKNOWN_POSITION", r.status_code == 400 and err_code(r)[0] == "UNKNOWN_POSITION")
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 10, "desired_position_id": 1}, timeout=10)
+        check("전입 검증: 중대(1중대)에 사단장(division) 배치 보직 → 400 POSITION_UNIT_MISMATCH", r.status_code == 400 and err_code(r)[0] == "POSITION_UNIT_MISMATCH", r.text[:200])
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 10, "desired_position_id": 20, "battalion": "제2대대"}, timeout=10)
+        check("전입 검증: 대대 불일치(제2대대) → 400 INVALID_UNIT_PATH", r.status_code == 400 and err_code(r)[0] == "INVALID_UNIT_PATH")
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 10, "desired_position_id": 20, "company": "2중대"}, timeout=10)
+        check("전입 검증: 중대 불일치(2중대) → 400 INVALID_UNIT_PATH", r.status_code == 400 and err_code(r)[0] == "INVALID_UNIT_PATH")
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 10, "desired_position_id": 20, "desired_rank": "원수"}, timeout=10)
+        check("전입 검증: 19계급 밖 배치 계급 → 400 INVALID_RANK", r.status_code == 400 and err_code(r)[0] == "INVALID_RANK")
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 24, "desired_position_id": 1}, timeout=10)
+        check("전입 검증: 제3보병사단 1중대에 사단장 → 400 POSITION_UNIT_MISMATCH", r.status_code == 400 and err_code(r)[0] == "POSITION_UNIT_MISMATCH")
+
+        # (e) 단원 1: 김군경 — 군사경찰단 > 제1대대 > 1중대 > 군사경찰 > 이병
+        member, r = register(base, "soldier1", "김군경", "pass1234", 10, 20, "3사단 군경으로 복무하겠습니다.", battalion="제1대대", company="1중대")
+        d = r.json()
+        check("register(Discord): 김군경 가입 → 200 · member 티어 · linked_member · 전입 신청 생성",
+              r.status_code == 200 and d["user"]["tier"] == "member" and d["user"]["tier_label"] == "단원" and d["user"]["auth_type"] == "discord"
+              and d["user"]["linked_member_id"] == d["member_id"] and d["enlistment_id"], json.dumps(d, ensure_ascii=False)[:300])
+        soldier1_member_id = d["member_id"]
+        soldier1_enl = d["enlistment_id"]
+        it1 = d["enlistment"]
+        check("register: 응답에 비밀번호·해시 미노출 · 계층 정보(부대·대대·중대·직책·계급)",
+              "pass1234" not in json.dumps(d) and "password_hash" not in json.dumps(d)
+              and it1.get("desired_top_unit_name") == "군사경찰단" and it1.get("desired_battalion") == "제1대대"
+              and it1.get("desired_company") == "1중대" and it1.get("desired_unit_path") == "군사경찰단 · 제1대대 · 1중대"
+              and it1.get("desired_position_name") == "군사경찰" and it1.get("desired_rank") == "이병", json.dumps(it1, ensure_ascii=False)[:300])
         hq_html = member.get(base + "/hq", timeout=10)
         check("GET /hq (동의 후) → 200 · 대시보드 · 미치환 Jinja 없음", hq_html.status_code == 200 and "인사행정 대시보드" in hq_html.text and "{{" not in hq_html.text and "{%" not in hq_html.text)
+        check("GET /hq 전입 패널: 계층형 선택기(enlistUnit·enlistBattalion·enlistCompany·enlistPosition·enlistRank) + 대대/중대 열",
+              all(k in hq_html.text for k in ['id="enlistUnit"', 'id="enlistBattalion"', 'id="enlistCompany"', 'id="enlistPosition"', 'id="enlistRank"'])
+              and "<th>대대</th>" in hq_html.text and "<th>중대</th>" in hq_html.text)
         check("GET /consent (로그인 상태) → 200 · 동의 본문", member.get(base + "/consent", timeout=10).status_code == 200)
 
-        # 가입 → 이병·전입 대기 명부 + 전입 신청 자동 등록 + 비밀번호 해시 저장 확인
         mi = member.get(base + "/api/hq/me", timeout=10).json()
         sm = mi["self"]
         check("가입 직후: 내 정보 = 김군경 · 이병 · 전입 대기 · 부대/보직 미배속",
               mi["member"] and sm["display_name"] == "김군경" and sm["rank"] == "이병" and sm["status"] == "pending" and sm["unit"] is None and sm["position"] is None,
               json.dumps({k: sm.get(k) for k in ("display_name", "rank", "status", "unit", "position")}, ensure_ascii=False))
         enl = member.get(base + "/api/hq/enlistments", timeout=10).json()
-        check("가입 직후: 전입 신청 1건 자동 등록 (1중대 1소대 · 군사경찰 · 이병)",
+        check("가입 직후: 전입 신청 1건 자동 등록 (군사경찰단 · 제1대대 · 1중대 · 군사경찰 · 이병)",
               enl["total"] == 1 and enl["can_review"] is False and enl["items"][0]["id"] == soldier1_enl and enl["items"][0]["status"] == "pending"
-              and enl["items"][0]["desired_unit_name"] == "1중대 1소대" and enl["items"][0]["desired_position_name"] == "군사경찰" and enl["items"][0]["desired_rank"] == "이병",
-              json.dumps(enl["items"][:1], ensure_ascii=False)[:300])
+              and enl["items"][0]["desired_top_unit_name"] == "군사경찰단" and enl["items"][0]["desired_battalion"] == "제1대대"
+              and enl["items"][0]["desired_company"] == "1중대" and enl["items"][0]["desired_unit_name"] == "1중대"
+              and enl["items"][0]["desired_position_name"] == "군사경찰" and enl["items"][0]["desired_rank"] == "이병",
+              json.dumps(enl["items"][:1], ensure_ascii=False)[:400])
         if PG_MODE:
             con = pg_connect(main_dsn)
             try:
@@ -422,6 +621,10 @@ def main() -> int:
                     mcols = [c[0] for c in cur.description]
                     mvals = cur.fetchone()
                     mrow = dict(zip(mcols, mvals)) if mvals else None
+                    cur.execute("SELECT * FROM enlistments WHERE id=%s", (soldier1_enl,))
+                    ecols = [c[0] for c in cur.description]
+                    evals = cur.fetchone()
+                    erow = dict(zip(ecols, evals)) if evals else None
             finally:
                 con.close()
         else:
@@ -429,13 +632,16 @@ def main() -> int:
             con.row_factory = sqlite3.Row
             urow = con.execute("SELECT * FROM users WHERE username='soldier1'").fetchone()
             mrow = con.execute("SELECT * FROM members WHERE id=?", (soldier1_member_id,)).fetchone()
+            erow = con.execute("SELECT * FROM enlistments WHERE id=?", (soldier1_enl,)).fetchone()
             con.close()
-        check("DB: 비밀번호는 PBKDF2 해시로만 저장 (원문 미보관)",
-              urow is not None and urow["password_hash"].startswith("pbkdf2_sha256$200000$") and "pass1234" not in urow["password_hash"] and urow["auth_type"] == "local")
-        check("DB: members 행 = 이병 · pending · rank '이병'", mrow is not None and mrow["rank"] == "이병" and mrow["status"] == "pending" and mrow["unit_id"] is None)
+        check("DB: Discord 계정은 password_hash 없음 · auth_type='discord' · 숫자 discord_id",
+              urow is not None and not urow["password_hash"] and urow["auth_type"] == "discord" and urow["discord_id"] == OAUTH_IDS["soldier1"])
+        check("DB: members 행 = 이병 · pending · discord_id 숫자 ID", mrow is not None and mrow["rank"] == "이병" and mrow["status"] == "pending" and mrow["unit_id"] is None and mrow["discord_id"] == OAUTH_IDS["soldier1"])
+        check("DB: enlistments 행에 battalion='제1대대' · company='1중대' 저장 (idempotent ALTER 컬럼)",
+              erow is not None and erow["battalion"] == "제1대대" and erow["company"] == "1중대" and erow["desired_unit_id"] == 10, str(dict(erow) if erow is not None else None)[:300])
 
         # member(전입 대기) 서버단 검증
-        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 12, "desired_position_id": 20}, timeout=10)
+        r = member.post(base + "/api/hq/enlistments", json={"desired_unit_id": 13, "desired_position_id": 20}, timeout=10)
         check("member: 전입 중복 신청 → 409 ENLISTMENT_PENDING", r.status_code == 409 and err_code(r)[0] == "ENLISTMENT_PENDING")
         r = member.post(base + "/api/hq/leaves", json={"type": "휴가", "start_date": "2026-12-29", "end_date": "2026-12-30"}, timeout=10)
         check("member: 전입 대기 중 휴가 신청 → 409 MEMBER_NOT_ACTIVE", r.status_code == 409 and err_code(r)[0] == "MEMBER_NOT_ACTIVE")
@@ -459,8 +665,8 @@ def main() -> int:
         sc = member.get(base + "/api/hq/settlement/current", timeout=10).json()
         check("member: settlement/current → 인원별 표 숨김", sc["ok"] and sc["members"] == [] and "phase" in sc["settlement"])
 
-        # 단원 2: 박일병 (보직 미지정 → 기본 일반병 자동)
-        soldier2, r = register(base, "soldier2", "박일병", "pass1234", 12, None, "2소대 지원")
+        # 단원 2: 박일병 (보직 미지정 → 기본 일반병 · 군사경찰단 제1대대 2중대)
+        soldier2, r = register(base, "soldier2", "박일병", "pass1234", 13, None, "2중대 지원")
         d2 = r.json()
         soldier2_member_id = d2["member_id"]
         soldier2_enl = d2["enlistment_id"]
@@ -468,24 +674,30 @@ def main() -> int:
               r.status_code == 200 and d2["enlistment_id"] and soldier2_member_id != soldier1_member_id)
         s2_session = soldier2
         e2 = s2_session.get(base + "/api/hq/enlistments", timeout=10).json()
-        check("register: 보직 미지정 시 배치 보직 = 일반병", e2["items"][0]["desired_position_name"] == "일반병" and e2["items"][0]["desired_unit_name"] == "1중대 2소대", json.dumps(e2["items"][:1], ensure_ascii=False)[:200])
+        check("register: 보직 미지정 시 배치 보직 = 일반병 · 2중대 경로 저장",
+              e2["items"][0]["desired_position_name"] == "일반병" and e2["items"][0]["desired_unit_name"] == "2중대"
+              and e2["items"][0]["desired_battalion"] == "제1대대" and e2["items"][0]["desired_company"] == "2중대"
+              and e2["items"][0]["desired_top_unit_name"] == "군사경찰단", json.dumps(e2["items"][:1], ensure_ascii=False)[:300])
         s2_session.post(base + "/api/consent", json={"agree": True}, timeout=10)
 
-        # 중복 아이디
-        _, r = register(base, "soldier1", "중복", "pass1234", 11)
-        check("register: 중복 아이디 → 409 LOGIN_ID_TAKEN", r.status_code == 409 and err_code(r)[0] == "LOGIN_ID_TAKEN")
+        # 같은 Discord 계정 중복 전입 신청
+        dup_s = requests.Session()
+        discord_login(base, dup_s, "code-soldier1", "/register")
+        r = dup_s.post(base + "/api/hq/enlistments", json={"desired_unit_id": 10, "desired_position_id": 20}, timeout=10)
+        check("같은 Discord 계정 중복 전입 신청 → 409 ENLISTMENT_PENDING", r.status_code == 409 and err_code(r)[0] == "ENLISTMENT_PENDING", r.text[:150])
 
-        # 자체 로그인
+        # 로컬 로그인: Discord 전용 계정은 비밀번호가 없어 401 / 관리자 비상 백엔드는 유지
         bad = requests.Session()
-        r = bad.post(base + "/api/auth/login", json={"login_id": "soldier1", "password": "wrongpass"}, timeout=10)
-        check("login: 틀린 비밀번호 → 401 INVALID_CREDENTIALS", r.status_code == 401 and err_code(r)[0] == "INVALID_CREDENTIALS")
+        r = bad.post(base + "/api/auth/login", json={"login_id": "soldier1", "password": "pass1234"}, timeout=10)
+        check("로컬 로그인: Discord 전용 계정(비밀번호 없음) → 401 INVALID_CREDENTIALS", r.status_code == 401 and err_code(r)[0] == "INVALID_CREDENTIALS")
         r = bad.post(base + "/api/auth/login", json={"login_id": "nobody", "password": "pass1234"}, timeout=10)
         check("login: 없는 아이디 → 401 INVALID_CREDENTIALS", r.status_code == 401 and err_code(r)[0] == "INVALID_CREDENTIALS")
-        r = bad.post(base + "/api/auth/login", json={"login_id": "soldier1", "password": "pass1234"}, timeout=10)
-        check("login: 아이디·비밀번호 일치 → 200 · 이미 동의했으면 /hq", r.status_code == 200 and r.json()["user"]["display_name"] == "김군경" and r.json()["redirect"] == "/hq", r.text[:200])
-        check("login: 로그인 세션으로 summary 200", bad.get(base + "/api/hq/summary", timeout=10).status_code == 200)
-        check("logout → ok", bad.post(base + "/auth/logout", timeout=10).json().get("ok") is True)
-        check("로그아웃 후 summary → 401", bad.get(base + "/api/hq/summary", timeout=10).status_code == 401)
+        re_s = login_discord_user(base, "soldier1")
+        me_re = re_s.get(base + "/auth/me", timeout=10).json()
+        check("Discord 재로그인 → 기존 계정·명부 연결 유지 (linked_member_id)", me_re["logged_in"] and me_re["user"]["linked_member_id"] == soldier1_member_id)
+        check("Discord 재로그인 세션으로 summary 200", re_s.get(base + "/api/hq/summary", timeout=10).status_code == 200)
+        check("logout → ok", re_s.post(base + "/auth/logout", timeout=10).json().get("ok") is True)
+        check("로그아웃 후 summary → 401", re_s.get(base + "/api/hq/summary", timeout=10).status_code == 401)
 
         # 나머지 역할 계정 3개도 회원가입으로 생성 (초기 티어는 모두 member)
         hr_s, r = register(base, "hr1", "정인사", "pass1234", 7, 14, "인사과 지원")
@@ -518,6 +730,25 @@ def main() -> int:
         me_ad = ad.get(base + "/auth/me", timeout=10).json()["user"]
         check("admin: 전체 25개 권한 보유 · linked_member=1(玄雪)", len(me_ad["permissions"]) == 25 and me_ad["linked_member_id"] == 1, str(len(me_ad["permissions"])))
 
+        # 제3보병사단 계층형 신청 경로 검증 (본부/직할 + 대대/중대) 후 반려 (대기 0 유지)
+        r = ad.post(base + "/api/hq/enlistments", json={"applicant_name": "계층검증", "desired_unit_id": 4, "desired_position_id": 1, "battalion": "제3보병사단 본부"}, timeout=10)
+        d3a = r.json().get("enlistment") or {}
+        check("계층형: 제3보병사단 → 본부/직할(제3보병사단 본부) → 사단장 배치 보직 → 200 (중대 없음)",
+              r.status_code == 200 and d3a.get("desired_top_unit_name") == "제3보병사단" and d3a.get("desired_battalion") == "제3보병사단 본부"
+              and d3a.get("desired_company") is None and d3a.get("desired_position_name") == "사단장", r.text[:300])
+        if d3a.get("id"):
+            rr = ad.post(base + f"/api/hq/enlistments/{d3a['id']}/reject", json={"note": "계층 검증 후 반려"}, timeout=10)
+            check("계층형: 제3보병사단 본부 신청 반려 → 200", rr.status_code == 200 and rr.json()["enlistment"]["status"] == "rejected")
+        r = ad.post(base + "/api/hq/enlistments", json={"applicant_name": "계층검증2", "desired_unit_id": 24, "desired_position_id": 21, "battalion": "제1대대", "company": "1중대"}, timeout=10)
+        d3b = r.json().get("enlistment") or {}
+        check("계층형: 제3보병사단 → 제1대대 → 1중대 → 일반병 → 200 (부대·대대·중대 경로 저장)",
+              r.status_code == 200 and d3b.get("desired_top_unit_name") == "제3보병사단" and d3b.get("desired_battalion") == "제1대대"
+              and d3b.get("desired_company") == "1중대" and d3b.get("desired_unit_path") == "제3보병사단 · 제1대대 · 1중대"
+              and d3b.get("desired_unit_id") == 24, r.text[:300])
+        if d3b.get("id"):
+            rr = ad.post(base + f"/api/hq/enlistments/{d3b['id']}/reject", json={"note": "계층 검증 후 반려"}, timeout=10)
+            check("계층형: 제3보병사단 1중대 신청 반려 → 200", rr.status_code == 200)
+
         sm = ad.get(base + "/api/hq/summary", timeout=10).json()
         check("summary: 총 인원 6 (시드 1 + 회원가입 5) · 전입 대기 5 · 재적 1",
               (sm["stats"]["members_total"], sm["stats"]["members_pending"], sm["stats"]["members_active"]) == (6, 5, 1), json.dumps(sm["stats"]))
@@ -529,10 +760,12 @@ def main() -> int:
         us = ad.get(base + "/api/hq/users", timeout=10).json()
         check("users: 7계정 (demo-admin + 시드 총관리자 ggcro101 + 로컬 5) · 전원 동의", us["total"] == 7 and all(u["consented_at"] for u in us["items"]), str(us["total"]))
         by_name = {u["username"]: u for u in us["items"]}
-        check("users: 시드 총관리자 ggcro101 = admin · 玄雪 연결 · 로컬 계정 · 비밀번호 해시 미노출",
+        check("users: 시드 총관리자 ggcro101 = admin · 玄雪 연결 · 비상 로컬 계정 · 비밀번호 해시 미노출",
               by_name.get("ggcro101", {}).get("tier") == "admin" and by_name.get("ggcro101", {}).get("linked_member_name", "").startswith("玄雪")
               and by_name.get("ggcro101", {}).get("auth_type") == "local" and "password_hash" not in by_name["ggcro101"])
-        check("users: 로컬 계정 auth_type='local' · password_hash 미노출", by_name["hr1"]["auth_type"] == "local" and "password_hash" not in by_name["hr1"] and "pass1234" not in json.dumps(us))
+        check("users: 신규 가입자는 Discord 계정 auth_type='discord' · password_hash 없음",
+              all(by_name[n]["auth_type"] == "discord" for n in ["soldier1", "soldier2", "hr1", "cc1", "bc1"])
+              and "pass1234" not in json.dumps(us) and "password_hash" not in json.dumps(us))
         check("users: 가입 직후 전원 member 티어", all(by_name[n]["tier"] == "member" for n in ["soldier1", "soldier2", "hr1", "cc1", "bc1"]))
 
         # 총관리자가 회원가입 계정에 역할(티어) 부여
@@ -568,7 +801,7 @@ def main() -> int:
 
         # ══════════════════════════════════════════════════════════
         print("\n[4] company_cmd(중대장 · 이중대) — 전입 승인 → 정식 편입 · 휴가 승인 · 중대원 보직 변경 · 상벌 추천")
-        cc = login_local(base, "cc1", "pass1234")
+        cc = login_discord_user(base, "cc1")
         cc_me2 = cc.get(base + "/auth/me", timeout=10).json()["user"]
         check("company_cmd: 로컬 로그인 → company_cmd 권한 목록 확인",
               {"enlistment.review", "leave.approve", "leave.view", "member.position.edit", "notice.write", "recommendation.create", "recommendation.view", "roster.view"} <= set(cc_me2["permissions"])
@@ -577,24 +810,28 @@ def main() -> int:
         check("company_cmd: 명부 조회 200 · 포인트 필드 비노출", cm["total"] == 6 and "points" not in cm["items"][0])
 
         el = cc.get(base + "/api/hq/enlistments", timeout=10).json()
-        check("enlistments: 중대장 목록 → 대기 5건 · can_review=true", el["total"] == 5 and all(x["status"] == "pending" for x in el["items"]) and el["can_review"] is True, str(el["total"]))
+        pending_items = [x for x in el["items"] if x["status"] == "pending"]
+        check("enlistments: 중대장 목록 → 대기 5건 · can_review=true (계층 정보 포함)",
+              len(pending_items) == 5 and el["total"] >= 5 and el["can_review"] is True
+              and any(x.get("desired_top_unit_name") == "군사경찰단" and x.get("desired_battalion") == "제1대대" and x.get("desired_company") == "1중대" for x in pending_items), str(el["total"]))
 
-        # 전입 승인: 김군경 → 1중대 1소대 · 군사경찰 · 이병 · 정식 편입(active)
-        r = cc.post(base + f"/api/hq/enlistments/{soldier1_enl}/approve", json={"note": "1중대 1소대 배치"}, timeout=10)
+        # 전입 승인: 김군경 → 군사경찰단 · 제1대대 · 1중대 · 군사경찰 · 이병 · 정식 편입(active)
+        r = cc.post(base + f"/api/hq/enlistments/{soldier1_enl}/approve", json={"note": "1중대 배치"}, timeout=10)
         d = r.json()
-        check("enlistments: 중대장 승인(김군경) → 200 · 1중대 1소대 · 군사경찰 · 이병 · active",
+        check("enlistments: 중대장 승인(김군경) → 200 · 1중대 · 군사경찰 · 이병 · active",
               r.status_code == 200 and d["enlistment"]["status"] == "approved" and d["new_member"] is False
-              and d["member"]["id"] == soldier1_member_id and d["member"]["unit"]["slug"] == "mp_1bn_1co_1pl"
-              and d["member"]["position"]["name"] == "군사경찰" and d["member"]["rank"] == "이병" and d["member"]["status"] == "active",
+              and d["member"]["id"] == soldier1_member_id and d["member"]["unit"]["slug"] == "mp_1bn_1co" and d["member"]["unit"]["name"] == "1중대"
+              and d["member"]["position"]["name"] == "군사경찰" and d["member"]["rank"] == "이병" and d["member"]["status"] == "active"
+              and [u["name"] for u in d["member"]["unit_chain"]] == ["대한민국 육군", "군사경찰단", "제1대대", "1중대"],
               json.dumps(d, ensure_ascii=False)[:400])
         m1 = cc.get(base + f"/api/hq/members/{soldier1_member_id}", timeout=10).json()["member"]
-        check("enlistments: 승인 후 명부 반영 (status active · joined_at 기록)", m1["status"] == "active" and m1["unit"]["slug"] == "mp_1bn_1co_1pl" and m1["joined_at"])
+        check("enlistments: 승인 후 명부 반영 (status active · mp_1bn_1co · joined_at 기록)", m1["status"] == "active" and m1["unit"]["slug"] == "mp_1bn_1co" and m1["joined_at"])
         r = cc.post(base + f"/api/hq/enlistments/{soldier1_enl}/approve", json={}, timeout=10)
         check("enlistments: 이미 승인된 신청 재승인 → 409 INVALID_STATE", r.status_code == 409 and err_code(r)[0] == "INVALID_STATE")
         check("enlistments: 없는 신청 승인 → 404", cc.post(base + "/api/hq/enlistments/999/approve", json={}, timeout=10).status_code == 404)
 
         # 전입 반려: 박일병
-        r = cc.post(base + f"/api/hq/enlistments/{soldier2_enl}/reject", json={"note": "2소대 정원 마감"}, timeout=10)
+        r = cc.post(base + f"/api/hq/enlistments/{soldier2_enl}/reject", json={"note": "2중대 정원 마감"}, timeout=10)
         check("enlistments: 중대장 반려(박일병) → 200 rejected", r.status_code == 200 and r.json()["enlistment"]["status"] == "rejected")
         m2row = cc.get(base + f"/api/hq/members/{soldier2_member_id}", timeout=10).json()["member"]
         check("enlistments: 반려된 인원은 전입 대기 유지 (부대/보직 없음)", m2row["status"] == "pending" and m2row["unit"] is None)
@@ -659,8 +896,8 @@ def main() -> int:
         check("leaves: 중대장 전출 반려 → 403", cc.post(base + f"/api/hq/leaves/{leave2}/reject", json={}, timeout=10).status_code == 403)
 
         # 보직·소속 부대 변경 (중대 범위)
-        r = cc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 13, "unit_id": 12}, timeout=10)
-        check("assignment: 중대장 → 김군경 분대장(소대) · 1중대 2소대 → 200", r.status_code == 200 and r.json()["member"]["position"]["name"] == "분대장" and r.json()["member"]["unit"]["id"] == 12, r.text[:300])
+        r = cc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 11, "unit_id": 13}, timeout=10)
+        check("assignment: 중대장 → 김군경 행보관(중대) · 2중대 → 200", r.status_code == 200 and r.json()["member"]["position"]["name"] == "행보관" and r.json()["member"]["unit"]["id"] == 13, r.text[:300])
         r = cc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 9}, timeout=10)
         check("assignment: 중대장 → 김군경 중대장(company) → 200", r.status_code == 200 and r.json()["member"]["position"]["name"] == "중대장")
         r = cc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 1}, timeout=10)
@@ -675,8 +912,8 @@ def main() -> int:
         check("assignment: 빈 본문 → 400 NO_CHANGES", r.status_code == 400 and err_code(r)[0] == "NO_CHANGES")
         r = cc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 999}, timeout=10)
         check("assignment: 없는 보직 → 400 UNKNOWN_POSITION", r.status_code == 400 and err_code(r)[0] == "UNKNOWN_POSITION")
-        r = cc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 20, "unit_id": 11}, timeout=10)
-        check("assignment: 중대장 → 김군경 군사경찰 · 1중대 1소대 원복 → 200", r.status_code == 200 and r.json()["member"]["position"]["name"] == "군사경찰" and r.json()["member"]["unit"]["id"] == 11)
+        r = cc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 20, "unit_id": 10}, timeout=10)
+        check("assignment: 중대장 → 김군경 군사경찰 · 1중대 원복 → 200", r.status_code == 200 and r.json()["member"]["position"]["name"] == "군사경찰" and r.json()["member"]["unit"]["id"] == 10)
 
         # 중대 공지 (초안으로 저장)
         r = cc.post(base + "/api/hq/notices", json={"title": "1중대 주간 훈련 안내", "body": "주간 훈련 일정을 안내합니다.", "category": "중대 공지", "published": True}, timeout=10)
@@ -689,7 +926,7 @@ def main() -> int:
         check("notices: 중대장 게시(PATCH) → 403 (notice.manage 없음)", cc.patch(base + f"/api/hq/notices/{draft_id}", json={"published": True}, timeout=10).status_code == 403)
 
         # 상벌 추천 (중대장) → 심의는 대대장
-        r = cc.post(base + "/api/hq/recommendations", json={"member_id": soldier1_member_id, "kind": "상", "reason": "훈련 우수", "detail": "소대 훈련 1위"}, timeout=10)
+        r = cc.post(base + "/api/hq/recommendations", json={"member_id": soldier1_member_id, "kind": "상", "reason": "훈련 우수", "detail": "중대 훈련 1위"}, timeout=10)
         rec1 = r.json().get("recommendation", {}).get("id")
         check("recommendations: 중대장 상 추천 → 200 pending", r.status_code == 200 and r.json()["recommendation"]["status"] == "pending" and r.json()["recommendation"]["kind"] == "상")
         r = cc.post(base + "/api/hq/recommendations", json={"member_id": soldier1_member_id, "kind": "중", "reason": "x"}, timeout=10)
@@ -706,7 +943,7 @@ def main() -> int:
 
         # ══════════════════════════════════════════════════════════
         print("\n[5] battalion_cmd(대대장 · 최대대) — 전입 승인 · 진급 최종 승인 · 전출 · 중대장 임명 · 제명 · 공지 게시")
-        bc = login_local(base, "bc1", "pass1234")
+        bc = login_discord_user(base, "bc1")
         bc_me2 = bc.get(base + "/auth/me", timeout=10).json()["user"]
         check("battalion_cmd: 로컬 로그인 → 권한 목록 확인 (중대장 전체 + 전출·진급승인·제명·공지게시·상벌심의)",
               {"transfer.approve", "promotion.approve", "ban.manage", "recommendation.review", "notice.manage", "enlistment.review", "leave.approve", "member.position.edit"} <= set(bc_me2["permissions"])
@@ -718,7 +955,7 @@ def main() -> int:
         r = bc.post(base + f"/api/hq/enlistments/{bc_enl}/approve", json={"note": "1대대장 배치"}, timeout=10)
         check("enlistments: 대대장 승인(최대대 → 제1대대 · 대대장) → 200 · active", r.status_code == 200 and r.json()["member"]["unit"]["slug"] == "mp_1bn" and r.json()["member"]["position"]["name"] == "대대장")
         el = bc.get(base + "/api/hq/enlistments", timeout=10).json()
-        check("enlistments: 처리 후 대기 0건 (승인 4 · 반려 1)", el["total"] == 5 and all(x["status"] != "pending" for x in el["items"]))
+        check("enlistments: 처리 후 대기 0건 (승인 4 · 반려 1 · 계층검증 반려 2)", all(x["status"] != "pending" for x in el["items"]) and sum(1 for x in el["items"] if x["status"] == "approved") >= 4, str(el["total"]))
 
         # 진급 검토/추천 (인사과 정인사) → 대대장 최종 승인
         r = hr_s.post(base + f"/api/hq/promotions/{promo1}/recommend", json={"note": "검토 완료 · 추천"}, timeout=10)
@@ -749,7 +986,7 @@ def main() -> int:
         check("assignment: 대대장 → 이중대 중대장 복원(중대장 임명) → 200", r.status_code == 200 and r.json()["member"]["position"]["name"] == "중대장" and r.json()["member"]["unit"]["id"] == 10)
         r = bc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 9, "unit_id": 13}, timeout=10)
         check("assignment: 대대장 → 김군경 2중대장 임명 → 200", r.status_code == 200 and r.json()["member"]["position"]["name"] == "중대장" and r.json()["member"]["unit"]["id"] == 13)
-        check("assignment: 대대장 → 김군경 원복(군사경찰 · 1중대 1소대) → 200", bc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 20, "unit_id": 11}, timeout=10).status_code == 200)
+        check("assignment: 대대장 → 김군경 원복(군사경찰 · 1중대) → 200", bc.patch(base + f"/api/hq/members/{soldier1_member_id}/assignment", json={"position_id": 20, "unit_id": 10}, timeout=10).status_code == 200)
         r = bc.patch(base + f"/api/hq/members/{cc_member_id}/assignment", json={"position_id": 5}, timeout=10)
         check("assignment: 대대장 → 군사경찰단장(corps) 부여 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED")
         r = bc.patch(base + "/api/hq/members/1/assignment", json={"position_id": 20}, timeout=10)
@@ -809,7 +1046,7 @@ def main() -> int:
 
         # ══════════════════════════════════════════════════════════
         print("\n[6] hr(인사과 · 정인사) — 포인트 200P 한도 · 명부 수정 · 진급 검토/추천 (승인·전입승인은 403)")
-        hr = login_local(base, "hr1", "pass1234")
+        hr = login_discord_user(base, "hr1")
         me_hr = hr.get(base + "/auth/me", timeout=10).json()["user"]
         check("hr: 권한 목록 = 포인트·명부수정·진급추천·명부조회", set(me_hr["permissions"]) == {
             "enlistment.apply", "leave.apply", "promotion.apply", "roster.view", "member.edit",
@@ -820,7 +1057,7 @@ def main() -> int:
         check("hr: members/1 상세 = 玄雪 · 중령 · 군사경찰단장 · 기간 0/2", md["rank"] == "중령" and md["position"]["name"] == "군사경찰단장" and md["period"]["steps_used"] == 0)
         check("hr: members/999 → 404", hr.get(base + "/api/hq/members/999", timeout=10).status_code == 404)
 
-        r = hr.patch(base + f"/api/hq/members/{soldier2_member_id}", json={"note": "전입 반려 — 2소대 정원 마감", "server_tag": "ROKA"}, timeout=10)
+        r = hr.patch(base + f"/api/hq/members/{soldier2_member_id}", json={"note": "전입 반려 — 2중대 정원 마감", "server_tag": "ROKA"}, timeout=10)
         check("hr: PATCH member (박일병 명부 수정) → 200", r.status_code == 200 and r.json()["member"]["note"].startswith("전입 반려") and r.json()["member"]["server_tag"] == "ROKA")
         r = hr.patch(base + f"/api/hq/members/{soldier2_member_id}", json={"rank": "일병"}, timeout=10)
         check("hr: 계급 수정(이병→일병) → 200", r.status_code == 200 and r.json()["member"]["rank"] == "일병")
@@ -947,8 +1184,8 @@ def main() -> int:
               (st["members_total"], st["members_pending"], st["members_active"], st["members_vacation"], st["members_transferred"], st["members_banned"]) == (6, 1, 3, 1, 1, 0), json.dumps(st))
         check("summary: 대기 전입 0 · 대기 진급 0 · 대기 휴가 0 · 대기 상벌 0 · 유효 제명 0",
               (st["pending_enlistments"], st["pending_promotions"], st["pending_leaves"], st["pending_recommendations"], st["active_bans"]) == (0, 0, 0, 0, 0), json.dumps(st))
-        check("summary: 오늘 지급 포인트 200P · 보직 충원 5/24 (군사경찰단장·대대장·인사과장·중대장·군사경찰)",
-              st["points_granted_today"] == 200 and st["positions_filled"] == 5, json.dumps(st))
+        check("summary: 오늘 지급 포인트 200P · 보직 충원 5/21 (군사경찰단장·대대장·인사과장·중대장·군사경찰)",
+              st["points_granted_today"] == 200 and st["positions_filled"] == 5 and st["positions_total"] == 21, json.dumps(st))
         check("summary: 최근 감사 로그 포함", len(sm["recent_audit"]) > 0)
 
         sc = ad.get(base + "/api/hq/settlement/current", timeout=10).json()
@@ -961,17 +1198,17 @@ def main() -> int:
 
         au = ad.get(base + "/api/hq/audit_logs", params={"limit": 400}, timeout=10).json()
         actions = {a["action"] for a in au["items"]}
-        need = {"auth.register", "auth.login.local", "auth.login.demo", "auth.consent", "user.tier.update", "role_mapping.update",
+        need = {"auth.register", "auth.login.demo", "auth.consent", "user.tier.update", "role_mapping.update",
                 "points.grant", "points.deduct", "promotion.request", "promotion.recommend", "promotion.approve", "promotion.reject",
                 "enlistment.request", "enlistment.approve", "enlistment.reject", "leave.request", "leave.approve",
                 "recommendation.create", "recommendation.approve", "recommendation.reject", "ban.create", "ban.release",
                 "member.update", "member.assignment.update", "notice.create", "notice.update", "notice.delete"}
         missing = need - actions
-        check("audit_logs: 주요 작업 27종 모두 기록", not missing, f"누락: {missing}")
+        check("audit_logs: 주요 작업 26종 모두 기록", not missing, f"누락: {missing}")
         au_f = ad.get(base + "/api/hq/audit_logs", params={"action": "promotion"}, timeout=10).json()
         check("audit_logs: action 필터 'promotion'", au_f["total"] >= 8 and all("promotion" in a["action"] for a in au_f["items"]))
         au_e = ad.get(base + "/api/hq/audit_logs", params={"action": "enlistment"}, timeout=10).json()
-        check("audit_logs: 전입 승인 감사 기록에 부대·보직·계급 포함", any(a["action"] == "enlistment.approve" and "1중대 1소대" in (a["detail"] or "") and "군사경찰" in (a["detail"] or "") for a in au_e["items"]), json.dumps(au_e["items"][:1], ensure_ascii=False)[:300])
+        check("audit_logs: 전입 승인 감사 기록에 부대·보직·계급 포함", any(a["action"] == "enlistment.approve" and "1중대" in (a["detail"] or "") and "군사경찰" in (a["detail"] or "") and "군사경찰단" in (a["detail"] or "") for a in au_e["items"]), json.dumps(au_e["items"][:1], ensure_ascii=False)[:300])
         au_r = ad.get(base + "/api/hq/audit_logs", params={"action": "auth.register"}, timeout=10).json()
         check("audit_logs: 회원가입 5건 기록", len(au_r["items"]) == 5 and all(x["action"] == "auth.register" for x in au_r["items"]), str(len(au_r["items"])))
 
@@ -989,7 +1226,7 @@ def main() -> int:
         r = ad.post(base + "/api/hq/points", json={"member_id": soldier2_member_id, "delta": 10, "reason": "총관리자 테스트", "category": "근무"}, timeout=10)
         check("admin: 포인트 지급 → 200 (오늘 합계 210P)", r.status_code == 200 and ad.get(base + "/api/hq/points", timeout=10).json()["granted_today_total"] == 210)
         check("admin: 명부 수정 → 200", ad.patch(base + f"/api/hq/members/{soldier1_member_id}", json={"note": "총관리자 메모"}, timeout=10).status_code == 200)
-        check("admin: 보직 변경(전체 범위 · 전입 대기 인원 배정) → 200", ad.patch(base + f"/api/hq/members/{soldier2_member_id}/assignment", json={"position_id": 20, "unit_id": 12}, timeout=10).status_code == 200)
+        check("admin: 보직 변경(전체 범위 · 전입 대기 인원 배정) → 200", ad.patch(base + f"/api/hq/members/{soldier2_member_id}/assignment", json={"position_id": 20, "unit_id": 13}, timeout=10).status_code == 200)
         check("admin: GET /hq → 200", ad.get(base + "/hq", timeout=10).status_code == 200)
         check("로그인 상태에서 GET /login → /hq 리다이렉트", ad.get(base + "/login", allow_redirects=False, timeout=10).status_code in (302, 307))
 
@@ -1052,9 +1289,10 @@ def main() -> int:
         base_html = anon.get(base + "/", timeout=10).text
         check("base.html: 상단 음소거 토글 버튼(id=sfxToggle) + fx.js 로드", 'id="sfxToggle"' in base_html and "/static/js/fx.js" in base_html)
         check("base.html: 대한민국 육군 인사행정체계 브랜드 + 비공식 고지", "대한민국 육군 인사행정체계" in base_html and "비공식 인사행정 도구" in base_html)
-        check("공개 홈: 보직 24종 안내 · 구 브랜드(국제평화지원단) 잔존 없음", "24종" in base_html and "국제평화지원단" not in base_html)
+        check("공개 홈: 보직 21종 안내 · 제3보병사단/군사경찰단 분리 표기 · 구 브랜드 잔존 없음",
+              "21종" in base_html and "제3보병사단" in base_html and "군사경찰단" in base_html and "제3보병사단 군사경찰단" not in base_html and "국제평화지원단" not in base_html)
 
-        for path in ["/", "/news", "/news/1", "/guide", "/org", "/units/mp", "/lookup", "/login", "/register", "/terms", "/terms?tab=privacy"]:
+        for path in ["/", "/news", "/news/1", "/guide", "/org", "/units/mp", "/units/3div", "/lookup", "/login", "/register", "/terms", "/terms?tab=privacy"]:
             page = anon.get(base + path, timeout=10).text
             check(f"렌더된 {path}: 미치환 Jinja 없음 · 외부 CDN 없음", "{{" not in page and "{%" not in page and "http://" not in page and "https://" not in page)
         for path in ["/", "/guide", "/lookup", "/login", "/register"]:
@@ -1073,6 +1311,13 @@ def main() -> int:
             check("DEMO_MODE 기본값 false (환경변수 미지정 시)", hz.get("demo_mode") is False, str(hz))
             lg_html = a2.get(base2 + "/login", timeout=10).text
             check("DEMO_MODE=false /login: 데모 버튼·DEMO 문구 없음", "data-demo-tier" not in lg_html and "DEMO" not in lg_html and "데모 총관리자" not in lg_html)
+            check("DEMO_MODE=false /login: 메인 UI는 Discord 로그인 단일 버튼 + 관리자 비상 로그인은 접이식 details",
+                  'id="discordLoginBtn"' in lg_html and "Discord로 로그인" in lg_html and 'id="adminEmergency"' in lg_html and '<details class="lg-admin-emergency"' in lg_html)
+            r = a2.get(base2 + "/auth/discord", allow_redirects=False, timeout=10)
+            check("OAuth 미설정 서버: GET /auth/discord → /login?notice=oauth 안내", r.status_code in (302, 307) and "/login?notice=oauth" in r.headers.get("location", ""), r.headers.get("location", ""))
+            rg2 = a2.get(base2 + "/register", timeout=10).text
+            check("OAuth 미설정 서버 /register(비로그인): Discord CTA 카드만 · 로컬 가입 폼 없음",
+                  'id="registerDiscordBtn"' in rg2 and all(k not in rg2 for k in ['id="regLoginId"', 'id="regPassword"', 'type="password"']))
             r = a2.post(base2 + "/api/auth/demo", json={"tier": "admin"}, timeout=10)
             check("DEMO_MODE=false POST /api/auth/demo → 403 DEMO_DISABLED", r.status_code == 403 and err_code(r)[0] == "DEMO_DISABLED", str(r.status_code))
             r = a2.post(base2 + "/auth/demo", json={"tier": "admin"}, timeout=10)
@@ -1130,6 +1375,101 @@ def main() -> int:
                 except Exception: pass
             lf3.close()
 
+        # ── 총관리자(Owner) 디스코드 ID 자동 보완 + 자동 연결 ──
+        OWNER_ID = "1467151865778012377"
+        p5, base5, lf5, lp5 = start_aux_server(tmpdir, "aux_owner", {
+            "ADMIN_PASSWORD": "OwnerAdmin!2026",
+            "DISCORD_OWNER_ID": OWNER_ID,
+            "DISCORD_CLIENT_ID": "test-client-id",
+            "DISCORD_CLIENT_SECRET": "test-client-secret",
+            "DISCORD_GUILD_ID": "",
+            "DISCORD_API_BASE": oauth_api,
+        })
+        try:
+            check("보조 서버④(OWNER ID · OAuth) 기동", wait_ready(base5, p5), lp5.read_text(encoding="utf-8")[-500:] if lp5.exists() else "")
+            s5 = login_local(base5, "ggcro101", "OwnerAdmin!2026")
+            m1o = s5.get(base5 + "/api/hq/members/1", timeout=10).json()["member"]
+            check("OWNER 마이그레이션: members id=1 玄雪 discord_id 가 DISCORD_OWNER_ID 로 자동 채워짐", m1o.get("discord_id") == OWNER_ID, str(m1o.get("discord_id")))
+            con5 = sqlite3.connect(str(tmpdir / "aux_owner.db"))
+            con5.execute("UPDATE members SET discord_id=NULL WHERE id=1")
+            con5.execute("DELETE FROM users WHERE discord_id=?", (OWNER_ID,))
+            con5.commit()
+            con5.close()
+            OAUTH_CODES["code-owner"] = {"id": OWNER_ID, "username": "sae_ru", "global_name": "玄雪", "avatar": None}
+            os5 = requests.Session()
+            discord_login(base5, os5, "code-owner", "/hq")
+            me5 = os5.get(base5 + "/auth/me", timeout=10).json()
+            check("OWNER Discord 로그인: tier=admin · linked_member_id=1 자동 연결",
+                  me5.get("logged_in") and me5["user"]["tier"] == "admin" and me5["user"]["linked_member_id"] == 1, json.dumps(me5.get("user"), ensure_ascii=False)[:300])
+            m1o2 = os5.get(base5 + "/api/hq/members/1", timeout=10).json()["member"]
+            check("OWNER Discord 로그인: members id=1 discord_id 가 비어 있으면 자동 채움", m1o2.get("discord_id") == OWNER_ID, str(m1o2.get("discord_id")))
+            check("OWNER 봇 DM 대상: member id=1 디스코드 ID 확보 (진급 승인 등 DM 정상 발송 가능)", m1o2.get("discord_id") == OWNER_ID)
+        finally:
+            try:
+                p5.send_signal(signal.SIGTERM); p5.wait(timeout=8)
+            except Exception:
+                try: p5.kill()
+                except Exception: pass
+            lf5.close()
+
+        # ── 레거시 DB(SQLite) 마이그레이션 검증: 구 편제(소대 8·보직 24) → 신 편제(분리·소대 제거·계층 컬럼) ──
+        legacy_db = tmpdir / "legacy.db"
+        env_leg = os.environ.copy()
+        for k in ["DATABASE_URL", "DEMO_MODE", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "DISCORD_BOT_TOKEN", "DISCORD_API_BASE"]:
+            env_leg.pop(k, None)
+        env_leg.update({
+            "DB_PATH": str(legacy_db),
+            "SESSION_SECRET": "test-secret-key-for-smoke-test-0123456789",
+            "DISCORD_OWNER_ID": OWNER_ID,
+            "DISCORD_CLIENT_ID": "", "DISCORD_CLIENT_SECRET": "", "DISCORD_GUILD_ID": "",
+        })
+        subprocess.run([sys.executable, "-c", "from app.db import init_db; init_db()"], cwd=str(ROOT), env=env_leg, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cl = sqlite3.connect(str(legacy_db))
+        cl.execute("DELETE FROM units WHERE id BETWEEN 23 AND 28")
+        cl.execute("ALTER TABLE enlistments DROP COLUMN battalion")
+        cl.execute("ALTER TABLE enlistments DROP COLUMN company")
+        cl.execute("UPDATE units SET name='제3보병사단 군사경찰단', parent_id=3, sort_order=4 WHERE id=5")
+        for uid, slug, nm, par in [(11, "mp_1bn_1co_1pl", "1중대 1소대", 10), (12, "mp_1bn_1co_2pl", "1중대 2소대", 10),
+                                   (14, "mp_1bn_2co_1pl", "2중대 1소대", 13), (15, "mp_1bn_2co_2pl", "2중대 2소대", 13),
+                                   (18, "mp_2bn_3co_1pl", "3중대 1소대", 17), (19, "mp_2bn_3co_2pl", "3중대 2소대", 17),
+                                   (21, "mp_2bn_4co_1pl", "4중대 1소대", 20), (22, "mp_2bn_4co_2pl", "4중대 2소대", 20)]:
+            cl.execute("INSERT INTO units(id,slug,name,name_en,parent_id,kind,sort_order,description) VALUES(?,?,?,?,?,?,?,?)",
+                       (uid, slug, nm, "platoon", par, "platoon", 30 + uid, ""))
+        cl.executemany("INSERT INTO positions(id,name,category,scope,rank_hint,sort_order,description) VALUES(?,?,?,?,?,?,?)", [
+            (12, "소대장", "지휘", "platoon", "소위 ~ 중위", 12, ""), (13, "분대장", "지휘", "platoon", "병장 ~ 중사", 13, ""),
+            (23, "부소대장", "지휘", "platoon", "하사 ~ 소위", 23, ""),
+        ])
+        cl.execute("UPDATE positions SET scope='platoon' WHERE id IN (20,21)")
+        cl.execute("INSERT INTO members(id,display_name,discord_id,status,rank,position_id,unit_id,created_at) VALUES(2,'레거시소대원','local:legacy','active','이병',13,11,'2026-12-01T00:00:00+00:00')")
+        cl.execute("INSERT INTO enlistments(id,applicant_discord_id,applicant_name,desired_unit_id,desired_position_id,desired_rank,status,created_at) VALUES(50,'local:legacy2','레거시신청',12,23,'이병','pending','2026-12-01T00:00:00+00:00')")
+        cl.execute("UPDATE meta SET value='2026-12-28.1' WHERE key='seed_version'")
+        cl.commit()
+        cl.close()
+        subprocess.run([sys.executable, "-c", "from app.db import init_db; init_db()"], cwd=str(ROOT), env=env_leg, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cl = sqlite3.connect(str(legacy_db))
+        cl.row_factory = sqlite3.Row
+        u5 = cl.execute("SELECT * FROM units WHERE id=5").fetchone()
+        pl_cnt = cl.execute("SELECT COUNT(*) c FROM units WHERE kind='platoon'").fetchone()["c"]
+        pos_pl = cl.execute("SELECT COUNT(*) c FROM positions WHERE scope='platoon'").fetchone()["c"]
+        pos_cnt = cl.execute("SELECT COUNT(*) c FROM positions").fetchone()["c"]
+        cols_leg = [r["name"] for r in cl.execute("PRAGMA table_info(enlistments)").fetchall()]
+        mem2 = cl.execute("SELECT * FROM members WHERE id=2").fetchone()
+        enl50 = cl.execute("SELECT * FROM enlistments WHERE id=50").fetchone()
+        m1_leg = cl.execute("SELECT * FROM members WHERE id=1").fetchone()
+        p20_scope = cl.execute("SELECT scope FROM positions WHERE id=20").fetchone()["scope"]
+        new3 = cl.execute("SELECT COUNT(*) c FROM units WHERE slug IN ('3div_1bn','3div_1bn_1co','3div_2bn_4co')").fetchone()["c"]
+        cl.close()
+        check("마이그레이션: 군사경찰단(id=5) '군사경찰단' · parent=대한민국 육군(1) · 독립 분리", u5["name"] == "군사경찰단" and u5["parent_id"] == 1)
+        check("마이그레이션: 소대 부대 8개·소대 보직 3개 제거 · 보직 21종 · 군사경찰 scope=company", pl_cnt == 0 and pos_pl == 0 and pos_cnt == 21 and p20_scope == "company")
+        check("마이그레이션: 제3보병사단 신규 대대·중대 편제 추가", new3 == 3)
+        check("마이그레이션: 소대 소속 인원(2)·신청(50) → 상위 중대·기본 보직(일반병)으로 안전 흡수",
+              mem2["unit_id"] == 10 and mem2["position_id"] == 21 and enl50["desired_unit_id"] == 10 and enl50["desired_position_id"] == 21,
+              json.dumps({"mem2": [mem2["unit_id"], mem2["position_id"]], "enl50": [enl50["desired_unit_id"], enl50["desired_position_id"]]}))
+        check("마이그레이션: enlistments battalion·company 컬럼 추가 + 기존 신청 백필(제1대대·1중대)",
+              "battalion" in cols_leg and "company" in cols_leg and enl50["battalion"] == "제1대대" and enl50["company"] == "1중대", str(dict(enl50))[:200])
+        check("마이그레이션: 玄雪(id=1) 소속·보직 유지 + DISCORD_OWNER_ID 로 discord_id 자동 채움",
+              m1_leg["unit_id"] == 6 and m1_leg["position_id"] == 5 and m1_leg["discord_id"] == OWNER_ID)
+
         # ══════════════════════════════════════════════════════════
         print("\n[10] 디스코드 봇 개인 DM 알림 — varok.io 스타일 리치 임베드")
         # ── 10-1. 임베드 포맷 · 토큰 미설정 스킵 · 모의 훅 단위 검증 (인프로세스) ──
@@ -1142,7 +1482,7 @@ def main() -> int:
         fixed_now = datetime(2026, 12, 28, 12, 54, tzinfo=hr_rules.KST)
         emb = discord_dm.build_embed(
             header=discord_dm.HEADER_POINT_GRANT, title="+6P", color=discord_dm.COLOR_APPROVE,
-            unit="제3보병사단 군사경찰단", detail="활동 · 훈련 우수 · 누적 156P",
+            unit="군사경찰단", detail="활동 · 훈련 우수 · 누적 156P",
             actor_name="ekabs1192", actor_rank="상사", action="지급", link_label="내 포인트",
             site_url="https://army-hr-web.onrender.com", now=fixed_now,
         )
@@ -1151,13 +1491,13 @@ def main() -> int:
               "포인트 지급" in emb["author"]["name"] and emb["title"] == "+6P" and emb["color"] == 0x22735C,
               json.dumps(emb, ensure_ascii=False))
         check("embed(varok): description = 부대명 → 사유 → 구분선 → 처리자+계급+동작 · 시각 · 링크",
-              emb_lines[0] == "제3보병사단 군사경찰단" and "활동 · 훈련 우수 · 누적 156P" in emb_lines[1]
+              emb_lines[0] == "군사경찰단" and "활동 · 훈련 우수 · 누적 156P" in emb_lines[1]
               and set(emb_lines[2]) == {"─"}
               and emb_lines[3] == "ekabs1192 상사 지급 · 오늘 12:54 · [내 포인트](https://army-hr-web.onrender.com/hq)",
               json.dumps(emb_lines, ensure_ascii=False))
         emb_approve = discord_dm.build_embed(
             header=discord_dm.HEADER_LEAVE, title="승인", color=discord_dm.COLOR_APPROVE,
-            unit="제3보병사단 군사경찰단", detail="2026-12-29 ~ 2026-12-30",
+            unit="군사경찰단", detail="2026-12-29 ~ 2026-12-30",
             actor_name="DUBU_273", actor_rank="대위", action="승인", link_label="내 휴가",
             site_url="https://army-hr-web.onrender.com", now=fixed_now,
         )
@@ -1167,7 +1507,7 @@ def main() -> int:
               and "DUBU_273 대위 승인 · 오늘 12:54 · [내 휴가](https://army-hr-web.onrender.com/hq)" in emb_approve["description"])
         emb_reject = discord_dm.build_embed(
             header=discord_dm.HEADER_ENLISTMENT, title="반려", color=discord_dm.COLOR_REJECT,
-            unit="제3보병사단 군사경찰단", actor_name="최대대", actor_rank="대위", action="반려",
+            unit="군사경찰단", actor_name="최대대", actor_rank="대위", action="반려",
             link_label="내 전입", site_url=None, now=fixed_now,
         )
         check("embed(varok): 반려 — 빨강 0xB1412A · SITE_URL 기본값 army-hr-web.onrender.com",
@@ -1223,7 +1563,6 @@ def main() -> int:
               hz_main.get("bot_notify_ready") is False and hz_main.get("status") == "ok", str(hz_main))
 
         # ── 10-2. Discord REST v10 호출 검증 (가짜 HTTP 서버) ──
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
         import threading as _threading  # noqa: E402
 
         fake_calls: list[tuple[str, str]] = []
@@ -1300,6 +1639,10 @@ def main() -> int:
             "DISCORD_BOT_TOKEN": "test-bot-token",
             "DISCORD_DM_MOCK_FILE": str(mock_file),
             "SITE_URL": "https://army-hr.example",
+            "DISCORD_CLIENT_ID": "test-client-id",
+            "DISCORD_CLIENT_SECRET": "test-client-secret",
+            "DISCORD_GUILD_ID": "",
+            "DISCORD_API_BASE": oauth_api,
         })
         try:
             check("보조 서버③(봇 토큰 + 모의 DM 훅) 기동", wait_ready(base4, p4),
@@ -1308,14 +1651,14 @@ def main() -> int:
             check("/healthz(토큰 설정): bot_notify_ready=true", hz4.get("bot_notify_ready") is True, str(hz4))
 
             dm_admin = login_local(base4, "ggcro101", DM_ADMIN_PW)
-            dm_a_s, r = register(base4, "dma", "김디엠", "pass1234", 11, 20)
-            dm_a_s.post(base4 + "/api/consent", json={"agree": True}, timeout=10)
+            OAUTH_IDS.update({"dma": DMA, "dmb": DMB, "dmc": DMC})
+            dm_a_s, r = register(base4, "dma", "김디엠", "pass1234", 10, 20)
             ra = r.json(); a_mid, a_enl = ra["member_id"], ra["enlistment_id"]
-            dm_b_s, r = register(base4, "dmb", "박디엠", "pass1234", 12, None)
-            dm_b_s.post(base4 + "/api/consent", json={"agree": True}, timeout=10)
+            check("DM E2E: Discord 가입 dma → 김디엠 · 군사경찰단 제1대대 1중대 · 군사경찰 · 숫자 discord_id",
+                  r.status_code == 200 and ra["user"]["discord_id"] == DMA and ra["enlistment"]["desired_battalion"] == "제1대대" and ra["enlistment"]["desired_company"] == "1중대", r.text[:200])
+            dm_b_s, r = register(base4, "dmb", "박디엠", "pass1234", 13, None)
             rb = r.json(); b_mid, b_enl = rb["member_id"], rb["enlistment_id"]
-            dm_c_s, r = register(base4, "dmc", "이디엠", "pass1234", 11, 20)
-            dm_c_s.post(base4 + "/api/consent", json={"agree": True}, timeout=10)
+            dm_c_s, r = register(base4, "dmc", "이디엠", "pass1234", 10, 20)
             rc = r.json(); c_mid, c_enl, c_uid = rc["member_id"], rc["enlistment_id"], rc["user"]["id"]
 
             for mid, did in [(a_mid, DMA), (b_mid, DMB), (c_mid, DMC)]:
@@ -1344,33 +1687,33 @@ def main() -> int:
 
             SITE = "https://army-hr.example/hq"
             # 0) 전입 승인 (A) — 초록
-            r = dm_admin.post(base4 + f"/api/hq/enlistments/{a_enl}/approve", json={"note": "1중대 1소대 배치"}, timeout=10)
+            r = dm_admin.post(base4 + f"/api/hq/enlistments/{a_enl}/approve", json={"note": "1중대 배치"}, timeout=10)
             check("DM E2E: 전입 승인 API → 200", r.status_code == 200, r.text[:200])
-            dm_check("DM ① 전입 승인 → 김디엠 · 초록 · '승인' · 부대/보직/계급 · 玄雪 중령 승인 · [내 전입]", 0,
+            dm_check("DM ① 전입 승인 → 김디엠 · 초록 · '승인' · 부대/대대/중대/보직/계급 · 玄雪 중령 승인 · [내 전입]", 0,
                      did=DMA, color=0x22735C, header_kw="전입 심사", title="승인",
-                     must=("제3보병사단 군사경찰단", "1중대 1소대", "군사경찰", "이병", "1중대 1소대 배치", "玄雪 중령 승인", "오늘 "),
+                     must=("군사경찰단", "제1대대", "1중대", "군사경찰", "이병", "1중대 배치", "玄雪 중령 승인", "오늘 "),
                      link=SITE)
             # 1) 전입 반려 (B) — 빨강
             r = dm_admin.post(base4 + f"/api/hq/enlistments/{b_enl}/reject", json={"note": "정원 마감"}, timeout=10)
             check("DM E2E: 전입 반려 API → 200", r.status_code == 200, r.text[:200])
             dm_check("DM ② 전입 반려 → 박디엠 · 빨강 · '반려' · 반려 사유 · 玄雪 중령 반려 · [내 전입]", 1,
                      did=DMB, color=0xB1412A, header_kw="전입 심사", title="반려",
-                     must=("1중대 2소대", "일반병", "이병", "정원 마감", "玄雪 중령 반려"), link=SITE)
+                     must=("군사경찰단", "제1대대", "2중대", "일반병", "이병", "정원 마감", "玄雪 중령 반려"), link=SITE)
             # 2) 전입 승인 (C)
-            r = dm_admin.post(base4 + f"/api/hq/enlistments/{c_enl}/approve", json={"note": "1중대 1소대 배치"}, timeout=10)
+            r = dm_admin.post(base4 + f"/api/hq/enlistments/{c_enl}/approve", json={"note": "1중대 배치"}, timeout=10)
             dm_check("DM ③ 전입 승인 → 이디엠 · 초록 · '승인'", 2,
                      did=DMC, color=0x22735C, header_kw="전입 심사", title="승인",
-                     must=("제3보병사단 군사경찰단", "군사경찰", "이병"), link=SITE)
+                     must=("군사경찰단", "1중대", "군사경찰", "이병"), link=SITE)
             # 3) 포인트 지급 (+6P)
             r = dm_admin.post(base4 + "/api/hq/points", json={"member_id": a_mid, "delta": 6, "reason": "훈련 우수", "category": "훈련"}, timeout=10)
             check("DM E2E: 포인트 +6P 지급 API → 200", r.status_code == 200, r.text[:200])
             it_p = dm_check("DM ④ 포인트 지급 +6P → 초록 · 사유 · 누적 6P · 玄雪 중령 지급 · [내 포인트]", 3,
                             did=DMA, color=0x22735C, header_kw="포인트 지급", title="+6P",
-                            must=("제3보병사단 군사경찰단", "훈련 우수", "누적 6P", "玄雪 중령 지급", "오늘 "),
+                            must=("군사경찰단", "훈련 우수", "누적 6P", "玄雪 중령 지급", "오늘 "),
                             link="https://army-hr.example/hq")
             p_lines = (it_p.get("embed") or {}).get("description", "").split("\n")
             check("실제 +6P 임베드: 부대명 → 사유 줄 → 구분선 → 처리자 계급 지급 · 시각 · [내 포인트] 링크",
-                  len(p_lines) == 4 and p_lines[0] == "제3보병사단 군사경찰단" and "훈련 우수" in p_lines[1]
+                  len(p_lines) == 4 and p_lines[0] == "군사경찰단" and "훈련 우수" in p_lines[1]
                   and set(p_lines[2]) == {"─"}
                   and p_lines[3].startswith("玄雪 중령 지급 · 오늘 ")
                   and p_lines[3].endswith("[내 포인트](https://army-hr.example/hq)"), json.dumps(p_lines, ensure_ascii=False))
@@ -1395,18 +1738,18 @@ def main() -> int:
                      must=("이병 → 일병", "최종 승인", "玄雪 중령 승인"), link=SITE)
 
             # 8) 보직·부대 변경 (슬레이트)
-            r = dm_admin.patch(base4 + f"/api/hq/members/{a_mid}/assignment", json={"position_id": 13, "unit_id": 12}, timeout=10)
+            r = dm_admin.patch(base4 + f"/api/hq/members/{a_mid}/assignment", json={"position_id": 11, "unit_id": 13}, timeout=10)
             check("DM E2E: 보직·부대 변경 API → 200", r.status_code == 200, r.text[:200])
-            dm_check("DM ⑧ 보직 변경 → 슬레이트 · title '분대장' · 보직/소속 · 玄雪 중령 보직 변경 · [인사행정]", 7,
-                     did=DMA, color=0x1F4D6A, header_kw="보직 변경", title="분대장",
-                     must=("보직 분대장", "소속 1중대 2소대", "玄雪 중령 보직 변경"), link=SITE)
+            dm_check("DM ⑧ 보직 변경 → 슬레이트 · title '행보관' · 보직/소속 · 玄雪 중령 보직 변경 · [인사행정]", 7,
+                     did=DMA, color=0x1F4D6A, header_kw="보직 변경", title="행보관",
+                     must=("보직 행보관", "소속 2중대", "玄雪 중령 보직 변경"), link=SITE)
 
             # 9~12) 상벌 추천/승인/반려
-            r = dm_admin.post(base4 + "/api/hq/recommendations", json={"member_id": a_mid, "kind": "상", "reason": "훈련 우수", "detail": "소대 훈련 1위"}, timeout=10)
+            r = dm_admin.post(base4 + "/api/hq/recommendations", json={"member_id": a_mid, "kind": "상", "reason": "훈련 우수", "detail": "중대 훈련 1위"}, timeout=10)
             rec_a = r.json().get("recommendation", {}).get("id")
             dm_check("DM ⑨ 상벌 추천(상) → 황토 · '표창 추천' · 사유/상세 · 玄雪 중령 추천 · [인사행정]", 8,
                      did=DMA, color=0x85580A, header_kw="상벌", title="표창 추천",
-                     must=("훈련 우수", "소대 훈련 1위", "玄雪 중령 추천"), link=SITE)
+                     must=("훈련 우수", "중대 훈련 1위", "玄雪 중령 추천"), link=SITE)
             r = dm_admin.post(base4 + f"/api/hq/recommendations/{rec_a}/approve", json={"note": "심의 승인"}, timeout=10)
             dm_check("DM ⑩ 상벌 승인 → 초록 · '표창 승인' · 玄雪 중령 승인 · [인사행정]", 9,
                      did=DMA, color=0x22735C, header_kw="상벌", title="표창 승인",
@@ -1507,7 +1850,7 @@ def main() -> int:
             check("PG overview: 회원 6 · 재적 3 · 휴가 1 · 전출 1 · 제명 0",
                   (st_pg.get("members"), st_pg.get("members_active"), st_pg.get("members_vacation"),
                    st_pg.get("members_transferred"), st_pg.get("members_banned")) == (6, 3, 1, 1, 0), str(st_pg))
-            check("PG overview: 보직 충원 5/24 · 유효 제명 0 · 공개 공지 3",
+            check("PG overview: 보직 충원 5/21 · 유효 제명 0 · 공개 공지 3",
                   (st_pg.get("positions_filled"), st_pg.get("bans_active"), st_pg.get("notices")) == (5, 0, 3), str(st_pg))
             check("PG overview: 계급 분포에 승인된 진급 반영 (상병 1 · 준장 1)",
                   ov_pg.get("rank_distribution", {}).get("상병") == 1 and ov_pg.get("rank_distribution", {}).get("준장") == 1,
@@ -1542,15 +1885,14 @@ def main() -> int:
                   hz_pg.get("db_backend") == "postgres" and hz_pg.get("db_ok") is True and hz_pg.get("status") == "ok", str(hz_pg))
 
             # 11-3. 재시작 후 재로그인 — 회원가입·전입 승인·포인트·진급 승인·휴가·상벌 데이터 지속
-            s_pg = requests.Session()
-            r = s_pg.post(base + "/api/auth/login", json={"login_id": "soldier1", "password": "pass1234"}, timeout=10)
-            check("PG 재시작 후: 회원가입 계정 로그인 → 200 · 김군경",
-                  r.status_code == 200 and r.json().get("user", {}).get("display_name") == "김군경", r.text[:200])
+            s_pg = login_discord_user(base, "soldier1")
+            check("PG 재시작 후: Discord 계정 재로그인 → 김군경",
+                  (s_pg.get(base + "/auth/me", timeout=10).json().get("user") or {}).get("display_name") == "김군경")
             me_pg = s_pg.get(base + "/api/hq/me", timeout=10).json()
             self_pg = me_pg.get("self") or {}
-            check("PG 재시작 후: 전입 승인·진급 승인·휴가 상태 지속 (1중대 1소대 · 군사경찰 · 상병 · vacation)",
+            check("PG 재시작 후: 전입 승인·진급 승인·휴가 상태 지속 (1중대 · 군사경찰 · 상병 · vacation)",
                   self_pg.get("rank") == "상병" and self_pg.get("status") == "vacation"
-                  and (self_pg.get("unit") or {}).get("slug") == "mp_1bn_1co_1pl"
+                  and (self_pg.get("unit") or {}).get("slug") == "mp_1bn_1co"
                   and (self_pg.get("position") or {}).get("name") == "군사경찰",
                   json.dumps(self_pg, ensure_ascii=False)[:300])
             pts_pg = self_pg.get("points") or {}
@@ -1615,7 +1957,7 @@ def main() -> int:
                   ov2.get("stats", {}).get("notices") == 4
                   and any(n.get("title") == "재시작 후 공지" for n in ov2.get("latest_notices", [])),
                   str(ov2.get("stats", {}).get("notices")))
-            _, r = register(base, "postpg", "최포스트", "pass1234", 11, 20)
+            _, r = register(base, "postpg", "최포스트", "pass1234", 10, 20)
             d_post = r.json() if r.status_code == 200 else {}
             check("PG 재시작 후: 신규 회원가입 INSERT → 200 · 명부/전입 id 연속(> 6 / > 5)",
                   r.status_code == 200 and d_post.get("member_id", 0) > 6 and d_post.get("enlistment_id", 0) > 5, r.text[:200])
@@ -1641,6 +1983,11 @@ def main() -> int:
         if proc.poll() is None:
             FAILED.append("서버 프로세스 종료 실패")
         pg_drop_schemas()
+        try:
+            oauth_srv.shutdown()
+            oauth_srv.server_close()
+        except Exception:
+            pass
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     print("\n" + "=" * 60)

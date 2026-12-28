@@ -86,7 +86,7 @@
       var s = org.summary;
       var ps = s.position_summary;
       document.getElementById("orgLead").textContent =
-        "육군본부 → 제3보병사단 → 제3보병사단 군사경찰단(3사단 군경) 편제입니다. 소속 부대 " + s.unit_count +
+        "대한민국 육군 → 제3보병사단 · 군사경찰단 독립 편제입니다. 소속 부대 " + s.unit_count +
         "개 · 복무 인원 " + s.total_members + "명 · 보직 " + ps.total + "종(충원 " + ps.filled + " / 공석 " + ps.vacant + ").";
 
       renderCommand(org.command_positions);
@@ -96,7 +96,7 @@
         summaryEl.innerHTML =
           "<dt>총 인원</dt><dd>" + A.fmtNumber(s.total_members) + "명</dd>" +
           "<dt>편제 부대</dt><dd>" + s.unit_count + "개 (대대 " + s.kind_counts.battalion + " · 중대 " + s.kind_counts.company +
-          " · 소대 " + s.kind_counts.platoon + " · 특수임무대 " + s.kind_counts.detachment + " · 참모부 " + s.kind_counts.staff + ")</dd>" +
+          " · 특수임무대 " + s.kind_counts.detachment + " · 참모부 " + s.kind_counts.staff + " · 소대 없음)</dd>" +
           "<dt>부대 미배속</dt><dd>" + s.unassigned_members + "명</dd>" +
           "<dt>공식 보직</dt><dd>" + ps.total + "종 (충원 " + ps.filled + " · 공석 " + ps.vacant + ")</dd>" +
           "<dt>보직 충원율</dt><dd>" + ps.fill_rate + "%</dd>" +

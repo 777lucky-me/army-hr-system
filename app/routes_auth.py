@@ -27,11 +27,14 @@ class DemoBody(BaseModel):
 
 
 class RegisterBody(BaseModel):
-    login_id: str
-    display_name: str
-    password: str
-    desired_unit_id: int
+    """구 로컬 회원가입 요청 형식(하위 호환용) — 현재는 Discord 전용 가입으로 차단된다."""
+    login_id: str | None = None
+    display_name: str | None = None
+    password: str | None = None
+    desired_unit_id: int | None = None
     desired_position_id: int | None = None
+    battalion: str | None = None
+    company: str | None = None
     note: str | None = None
 
 
@@ -45,75 +48,16 @@ class ChangePasswordBody(BaseModel):
     new_password: str
 
 
-# ── 자체 회원가입 (아이디·표시 이름·비밀번호·희망 부대) ─────────────────
+# ── 일반 회원가입 차단 — Discord 전용 가입/로그인 ─────────────────────────
+# 모든 가입·전입 신청은 Discord OAuth2 로그인 후 /api/hq/enlistments 로만 진행한다.
+# (기존 ggcro101 총관리자 비상 로컬 로그인 /api/auth/login 과 기존 로컬 계정 로그인은 유지)
 @router.post("/api/auth/register")
-def register(request: Request, body: RegisterBody):
-    login_id = body.login_id.strip()
-    display_name = body.display_name.strip()
-    if not LOGIN_ID_RE.match(login_id):
-        raise ApiError(400, "INVALID_LOGIN_ID", "아이디는 영문·숫자·밑줄(_) 3~20자로 입력하십시오.")
-    if not display_name or len(display_name) > 60:
-        raise ApiError(400, "DISPLAY_NAME_REQUIRED", "표시 이름은 1~60자로 입력하십시오.")
-    if len(body.password) < 6 or len(body.password) > 128:
-        raise ApiError(400, "WEAK_PASSWORD", "비밀번호는 6자 이상 128자 이하로 입력하십시오.")
-    ip, ua = auth.client_ip(request), request.headers.get("user-agent", "")
-    now_dt = rules.now_utc()
-    now = rules.iso(now_dt)
-    local_discord_id = "local:" + login_id
-    with db() as conn:
-        dup = conn.execute(
-            "SELECT id FROM users WHERE discord_id = ? OR (auth_type = 'local' AND lower(username) = lower(?))",
-            (local_discord_id, login_id),
-        ).fetchone()
-        if dup is not None:
-            raise ApiError(409, "LOGIN_ID_TAKEN", "이미 사용 중인 아이디입니다.")
-        unit = conn.execute("SELECT * FROM units WHERE id = ?", (body.desired_unit_id,)).fetchone()
-        if unit is None:
-            raise ApiError(400, "UNKNOWN_UNIT", "존재하지 않는 희망 부대입니다.")
-        if unit["kind"] == "root":
-            raise ApiError(400, "INVALID_UNIT", "최상위 루트 부대에는 전입할 수 없습니다.")
-        if body.desired_position_id is not None:
-            pos = conn.execute("SELECT * FROM positions WHERE id = ?", (body.desired_position_id,)).fetchone()
-            if pos is None:
-                raise ApiError(400, "UNKNOWN_POSITION", "존재하지 않는 배치 보직입니다.")
-        else:
-            pos = conn.execute("SELECT * FROM positions WHERE name = ?", (seed_data.DEFAULT_ENLIST_POSITION,)).fetchone()
-            if pos is None:
-                pos = conn.execute("SELECT * FROM positions ORDER BY sort_order DESC LIMIT 1").fetchone()
-        rank = seed_data.DEFAULT_ENLIST_RANK
-
-        # 1) 명부 인원 — 이병, 전입 대기 상태
-        cur = conn.execute(
-            "INSERT INTO members(display_name, discord_id, joined_at, status, rank, position_id, unit_id, note, created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?)",
-            (display_name, local_discord_id, None, "pending", rank, None, None, "회원가입 — 전입 승인 대기", now),
-        )
-        member_id = cur.lastrowid
-        # 2) 로컬 계정 — member 티어 + PBKDF2 해시
-        cur = conn.execute(
-            "INSERT INTO users(discord_id, username, global_name, guild_nick, in_guild, guild_roles, tier, linked_member_id, "
-            "auth_type, password_hash, is_demo, created_at, last_login_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (local_discord_id, login_id, display_name, display_name, 1, "[]", "member", member_id,
-             "local", auth.hash_password(body.password), 0, now, now),
-        )
-        user_id = cur.lastrowid
-        # 3) 전입 신청 자동 등록
-        cur = conn.execute(
-            "INSERT INTO enlistments(applicant_user_id, applicant_discord_id, applicant_name, discord_handle, "
-            "desired_unit_id, desired_position_id, desired_rank, note, status, created_at) VALUES(?,?,?,?,?,?,?,?, 'pending', ?)",
-            (user_id, local_discord_id, display_name, None, unit["id"], pos["id"], rank,
-             (body.note or "").strip() or "회원가입 자동 전입 신청", now),
-        )
-        enlistment_id = cur.lastrowid
-        user = repo.serialize_user(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
-        repo.login_log(conn, user, "register", ip, ua, detail=f"로컬 회원가입 · {login_id}")
-        repo.audit(conn, user, "auth.register", "user", user_id,
-                   {"login_id": login_id, "member_id": member_id, "unit": unit["name"], "position": pos["name"]}, ip)
-        repo.audit(conn, user, "enlistment.request", "enlistment", enlistment_id,
-                   {"applicant": display_name, "unit": unit["name"], "position": pos["name"], "rank": rank, "source": "register"}, ip)
-    request.session["discord_id"] = local_discord_id
-    return {"ok": True, "user": user, "member_id": member_id, "enlistment_id": enlistment_id,
-            "redirect": "/consent?next=/hq"}
+def register(request: Request, body: RegisterBody | None = None):
+    raise ApiError(
+        403,
+        "LOCAL_SIGNUP_DISABLED",
+        "일반 회원가입은 Discord 로그인으로만 가능합니다. [Discord로 로그인] 후 부대·대대·중대·배치 보직·배치 계급을 선택해 전입 신청을 제출하십시오.",
+    )
 
 
 # ── 자체 로그인 (아이디 + 비밀번호) ─────────────────────────────────────
@@ -146,13 +90,7 @@ def local_login(request: Request, body: LoginBody):
 @router.get("/auth/discord")
 def discord_login(request: Request, next: str = "/hq"):
     if not settings.oauth_ready:
-        if settings.DEMO_MODE:
-            return RedirectResponse("/login?notice=demo", status_code=302)
-        raise ApiError(
-            503,
-            "OAUTH_NOT_CONFIGURED",
-            "DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET 이 설정되지 않았습니다. .env 를 확인하세요.",
-        )
+        return RedirectResponse("/login?notice=oauth", status_code=302)
     state = auth.new_state()
     request.session["oauth_state"] = state
     request.session["oauth_next"] = auth.clean_next(next, "/hq")
@@ -181,11 +119,19 @@ def discord_callback(request: Request, code: str | None = None, state: str | Non
     in_guild = member is not None if settings.DISCORD_GUILD_ID else True
     guild_roles = [str(r) for r in (member or {}).get("roles", [])]
     guild_nick = (member or {}).get("nick")
+    discord_id = str(me.get("id"))
     with db() as conn:
-        tier = auth.resolve_tier(conn, str(me.get("id")), guild_roles, in_guild)
+        tier = auth.resolve_tier(conn, discord_id, guild_roles, in_guild)
+        # 총관리자가 앱에서 부여한 티어(인사과·중대장·대대장 등)는 Discord 역할이 낮게 잡혀도 유지한다.
+        prev = conn.execute("SELECT tier FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
+        is_new_user = prev is None
+        if prev is not None and prev["tier"] != "member":
+            prio = {t: i for i, t in enumerate(rules.TIER_PRIORITY)}
+            if prio.get(tier, 99) > prio.get(prev["tier"], 99):
+                tier = prev["tier"]
         user = auth.upsert_user(
             conn,
-            discord_id=str(me.get("id")),
+            discord_id=discord_id,
             username=me.get("username") or "unknown",
             global_name=me.get("global_name"),
             avatar=me.get("avatar"),
@@ -195,14 +141,40 @@ def discord_callback(request: Request, code: str | None = None, state: str | Non
             tier=tier,
             is_demo=False,
         )
-        repo.login_log(conn, user, "login", ip, ua, detail=f"Discord OAuth2 · in_guild={in_guild} · tier={tier}")
-        repo.audit(conn, user, "auth.login.discord", "user", user["id"], {"in_guild": in_guild, "tier": tier}, ip)
+        # 총관리자(Owner) Discord 로그인: linked_member_id 가 비어 있으면 玄雪(member id=1) 자동 연결,
+        # members.discord_id 가 비어 있으면 Owner ID 로 보완한다(봇 DM 도달 보장).
+        if settings.DISCORD_OWNER_ID and discord_id == str(settings.DISCORD_OWNER_ID):
+            owner = conn.execute("SELECT id, discord_id FROM members WHERE id = 1").fetchone()
+            if owner is not None:
+                if not user.get("linked_member_id"):
+                    conn.execute("UPDATE users SET linked_member_id = 1 WHERE discord_id = ?", (discord_id,))
+                cur_did = (owner["discord_id"] or "").strip()
+                if not cur_did or cur_did.startswith("local:"):
+                    clash = conn.execute("SELECT id FROM members WHERE discord_id = ? AND id != 1", (discord_id,)).fetchone()
+                    if clash is None:
+                        conn.execute("UPDATE members SET discord_id = ? WHERE id = 1", (discord_id,))
+                user = repo.serialize_user(
+                    conn.execute("SELECT * FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
+                )
+        linked = auth.self_member_row(conn, user)
+        if is_new_user:
+            # Discord OAuth2 최초 가입 — 가입 이력·감사 로그 기록
+            repo.login_log(conn, user, "register", ip, ua, detail=f"Discord OAuth2 최초 가입 · username={user['username']} · tier={tier}")
+            repo.audit(conn, user, "auth.register", "user", user["id"],
+                       {"discord_id": discord_id, "username": user["username"], "via": "discord", "tier": tier}, ip)
+        else:
+            repo.login_log(conn, user, "login", ip, ua, detail=f"Discord OAuth2 · in_guild={in_guild} · tier={tier}")
+            repo.audit(conn, user, "auth.login.discord", "user", user["id"], {"in_guild": in_guild, "tier": tier}, ip)
     request.session["discord_id"] = user["discord_id"]
+    # 아직 명부에 연결되지 않은 신규 Discord 사용자는 곧바로 계층형 전입 신청(/register)으로 안내
+    target = next_url
+    if linked is None and target in ("/hq", "/", ""):
+        target = "/register"
     if not user["consented_at"]:
         import urllib.parse
 
-        return RedirectResponse("/consent?next=" + urllib.parse.quote(next_url, safe=""), status_code=302)
-    return RedirectResponse(next_url, status_code=302)
+        return RedirectResponse("/consent?next=" + urllib.parse.quote(target, safe=""), status_code=302)
+    return RedirectResponse(target, status_code=302)
 
 
 @router.post("/auth/demo")

@@ -463,8 +463,158 @@
   }
   initTabs();
 
+  // ── 계층형 전입 선택 (부대(보직군) → 대대 → 중대 → 배치 보직 → 배치 계급) ──
+  // 소대(platoon) 단계는 없다. 상위 선택이 바뀌면 하위 드롭다운을 자동으로 다시 채운다.
+  function bindUnitHierarchy(cfg) {
+    var meta = cfg.meta || {};
+    var byId = {};
+    (meta.units || []).forEach(function (u) { byId[u.id] = u; });
+    var root = (meta.units || []).filter(function (u) { return u.kind === "root"; })[0];
+    var rootId = root ? root.id : null;
+    function childrenOf(id) {
+      return (meta.units || []).filter(function (u) { return u.parent_id === id; });
+    }
+    var topUnits = root ? childrenOf(rootId).filter(function (u) { return u.kind === "division" || u.kind === "corps"; }) : [];
+    var unitSel = cfg.unit, batSel = cfg.battalion, compSel = cfg.company, posSel = cfg.position, rankSel = cfg.rank;
+
+    function scopeOf(u) {
+      if (!u) return null;
+      if (u.kind === "battalion" || u.kind === "company" || u.kind === "staff" || u.kind === "detachment") return u.kind;
+      if (u.kind === "command") {
+        var p = byId[u.parent_id];
+        return p && (p.kind === "division" || p.kind === "corps") ? p.kind : null;
+      }
+      if (u.kind === "division" || u.kind === "corps") return u.kind;
+      return null;
+    }
+    function setOptions(sel, list, placeholder) {
+      if (!sel) return;
+      var html = placeholder !== null && placeholder !== undefined ? '<option value="">' + esc(placeholder) + "</option>" : "";
+      html += list.map(function (o) {
+        return '<option value="' + esc(o.value) + '">' + esc(o.label) + "</option>";
+      }).join("");
+      sel.innerHTML = html;
+      sel.value = "";
+      sel.disabled = list.length === 0;
+    }
+    function stepLabel(u) {
+      if (u.kind === "command") return u.name + " (본부/직할)";
+      if (u.kind === "staff") return u.name + " (참모부)";
+      if (u.kind === "detachment") return u.name + " (특수임무대)";
+      if (u.kind === "battalion") return u.name + " (대대)";
+      return u.name + (u.kind_label ? " (" + u.kind_label + ")" : "");
+    }
+    function fillPositions(u) {
+      if (!posSel) return;
+      if (!u) {
+        posSel.innerHTML = '<option value="">상위 부대를 먼저 선택하십시오</option>';
+        posSel.value = "";
+        posSel.disabled = true;
+        return;
+      }
+      var sc = scopeOf(u);
+      var list = (meta.positions || []).filter(function (p) { return p.scope === sc; });
+      setOptions(posSel, list.map(function (p) {
+        return { value: p.id, label: p.name + (p.rank_hint ? " · " + p.rank_hint : "") };
+      }), list.length ? "직책을 선택하십시오" : "선택 가능한 직책 없음");
+      if (list.length) {
+        var def = null;
+        if (cfg.defaultPositionName) {
+          def = list.filter(function (p) { return p.name === cfg.defaultPositionName; })[0];
+        }
+        posSel.value = String((def || list[0]).id);
+      }
+    }
+    function onCompany() {
+      var c = byId[Number(compSel && compSel.value)];
+      fillPositions(c || null);
+      if (cfg.onChange) cfg.onChange(selection());
+    }
+    function onBattalion() {
+      var b = byId[Number(batSel && batSel.value)];
+      var companies = b ? childrenOf(b.id).filter(function (c) { return c.kind === "company"; }) : [];
+      if (compSel) {
+        compSel.setAttribute("data-has-companies", companies.length ? "1" : "0");
+        if (companies.length) {
+          setOptions(compSel, companies.map(function (c) { return { value: c.id, label: c.name }; }), "중대를 선택하십시오");
+        } else {
+          compSel.innerHTML = '<option value="">해당 없음 (본부/직할)</option>';
+          compSel.value = "";
+          compSel.disabled = true;
+        }
+      }
+      if (companies.length) fillPositions(null); else fillPositions(b || null);
+      if (cfg.onChange) cfg.onChange(selection());
+    }
+    function onUnit() {
+      var u = byId[Number(unitSel && unitSel.value)];
+      var list = u ? childrenOf(u.id) : [];
+      setOptions(batSel, list.map(function (b) { return { value: b.id, label: stepLabel(b) }; }), "대대를 선택하십시오");
+      if (compSel) {
+        compSel.innerHTML = '<option value="">대대를 먼저 선택하십시오</option>';
+        compSel.value = "";
+        compSel.disabled = true;
+        compSel.setAttribute("data-has-companies", "0");
+      }
+      fillPositions(null);
+      if (cfg.onChange) cfg.onChange(selection());
+    }
+    function selection() {
+      var u = byId[Number(unitSel && unitSel.value)];
+      var b = byId[Number(batSel && batSel.value)];
+      var needCo = !!(compSel && compSel.getAttribute("data-has-companies") === "1");
+      var c = needCo ? byId[Number(compSel && compSel.value)] : null;
+      var deepest = needCo ? c : (b || null);
+      var pos = posSel && posSel.value ? Number(posSel.value) : null;
+      var posName = null;
+      if (pos) {
+        var found = (meta.positions || []).filter(function (p) { return Number(p.id) === pos; })[0];
+        posName = found ? found.name : null;
+      }
+      return {
+        top_unit_id: u ? u.id : null,
+        top_unit_name: u ? u.name : null,
+        battalion: b ? b.name : null,
+        company: c ? c.name : null,
+        unit_id: deepest ? deepest.id : null,
+        unit_name: deepest ? deepest.name : null,
+        position_id: pos,
+        position_name: posName,
+        rank: rankSel ? rankSel.value : null,
+        valid: !!(u && b && deepest && pos)
+      };
+    }
+
+    if (unitSel) {
+      setOptions(unitSel, topUnits.map(function (u) { return { value: u.id, label: u.name }; }), "부대를 선택하십시오");
+    }
+    if (batSel) {
+      batSel.innerHTML = '<option value="">부대를 먼저 선택하십시오</option>';
+      batSel.value = "";
+      batSel.disabled = true;
+    }
+    if (compSel) {
+      compSel.innerHTML = '<option value="">대대를 먼저 선택하십시오</option>';
+      compSel.value = "";
+      compSel.disabled = true;
+      compSel.setAttribute("data-has-companies", "0");
+    }
+    if (rankSel) {
+      rankSel.innerHTML = (meta.rank_ladder || []).map(function (r) {
+        return '<option value="' + esc(r) + '">' + esc(r) + "</option>";
+      }).join("");
+      rankSel.value = cfg.defaultRank || "이병";
+    }
+    fillPositions(null);
+    if (unitSel) unitSel.addEventListener("change", onUnit);
+    if (batSel) batSel.addEventListener("change", onBattalion);
+    if (compSel) compSel.addEventListener("change", onCompany);
+    return { selection: selection, refresh: function () { onUnit(); } };
+  }
+
   window.AHR = {
     api: api,
+    bindUnitHierarchy: bindUnitHierarchy,
     toast: toast,
     esc: esc,
     fmtKST: fmtKST,
