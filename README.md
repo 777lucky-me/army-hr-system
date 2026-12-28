@@ -164,8 +164,8 @@ Render 무료 인스턴스는 15분 idle 후 슬립(spin-down)되며 로컬 디�
 | `roster.view` 인원 명부 조회 | | ● | ● | ● | ● |
 | `member.edit` 인원 명부 수정 | | ● | | | ● |
 | `member.position.edit` 보직·부대 변경 | | | ● (중대·소대 범위) | ● (사단·단 제외) | ● |
-| `points.view` 포인트 내역 | | ● | | | ● |
-| `points.grant` **포인트 지급/차감 (일일 한도 없음)** | | ● | | | ● |
+| `points.view` 포인트 내역 | | ● | ● (소속 부대 트리) | ● (소속 부대 트리) | ● |
+| `points.grant` **포인트 지급/차감 (일일 한도 없음)** | | ● | ● (소속 부대 트리) | ● (소속 부대 트리) | ● |
 | `recommendation.create` 상벌 추천 | | | ● | ● | ● |
 | `recommendation.view` 상벌 추천 조회 | | | ● | ● | ● |
 | `recommendation.review` 상벌 심의 | | | | ● | ● |
@@ -179,6 +179,7 @@ Render 무료 인스턴스는 15분 idle 후 슬립(spin-down)되며 로컬 디�
 | `settlement.view_all` 전체 결산 현황 | | ● | ● | ● | ● |
 
 - 권한 없는 요청은 **`403 PERMISSION_DENIED`** (＋ `required_permission`, `required_tiers`) 로 거부됩니다.
+- **포인트 지급·조회 스코프 (소속 본부)** — `admin`·`hr` 는 전체 인원, `company_cmd`·`battalion_cmd` 는 **본인 소속 부대 트리(본인 부대 + 하위 부대) 인원만** 지급·차감·조회할 수 있습니다. 범위 밖 인원을 지정하면 **`403 POINT_SCOPE_MISMATCH`**. 소속 부대가 지휘부(사단 본부·군사경찰단 본부·군수부대 본부)인 대대장 이상은 상위 편성 전체(예: 군사경찰단장 → 군사경찰단 전체)가 스코프입니다. 포인트 탭 드롭다운도 같은 스코프로 필터되며, `/api/hq/members` 의 `points` 필드도 스코프 안 인원에게만 노출됩니다. 소속 부대가 없는 경우에도 500 없이 차단됩니다.
 - **전 직책(30종) 실효 티어 자동 매핑** — DB `users.tier` 가 낮아도(예: `member`) 명부 보직에 따라 `effective_tier = max(DB tier, POSITION_MIN_TIER[보직])` 로 자동 부여됩니다 (보직이 바뀌면 자동 해제 · DB `users.tier` 컬럼은 변경하지 않음):
   - `admin`: `군수` · `육군 주임원사`(육군본부 · scope `hq`, 군수와 동일한 총괄 15탭·25권한) · 최고지휘부 6종(`참모차장`·`참모총장`·`국방부 차관`·`국방부 장관`·`국무총리`·`국군통수권자`)
   - `battalion_cmd`: `사단장`·`부사단장`·`참모장`·`주임원사`·`군사경찰단장`·`부단장`·`특수임무대장`·`대대장`·`부대대장`·`대대 주임원사`
@@ -276,7 +277,7 @@ DATABASE_URL="postgresql://<user>:<password>@<host>/<db>?sslmode=require" python
 - 공개 페이지·공개 API (브랜딩, 19계급, 24보직, 3사단 군경 편제, 초기 시드 1명, 룩업, 제명)
 - **자체 회원가입**(5계정 생성 · 비밀번호 PBKDF2 해시 저장 확인 · 이병·member · 전입 자동 등록) + **자체 로그인** + DEMO 총관리자 + 약관 동의 + 세션 쿠키 + CSRF Origin
 - 총관리자 티어 부여(hr1→hr, cc1→company_cmd, bc1→battalion_cmd) → 전입 승인으로 정식 편입
-- **5단계 RBAC**: `member`/`hr`/`company_cmd`/`battalion_cmd`/`admin`별 허용·403 검증 (예: `hr` 포인트 OK / 전입승인 403, `company_cmd` 전입승인 OK / 진급 최종승인 403, `battalion_cmd` 진급·전출·제명 OK / 포인트 403)
+- **5단계 RBAC**: `member`/`hr`/`company_cmd`/`battalion_cmd`/`admin`별 허용·403 검증 (예: `hr` 포인트 OK / 전입승인 403, `company_cmd` 전입승인 OK / 진급 최종승인 403, `battalion_cmd` 진급·전출·제명 OK / 전입승인·포인트 200·범위 밖 403) · 소속 본부 포인트 스코프 매트릭스(중대장=소속 중대 200·타 부대 403, 대대장=소속 대대/산하 중대 200·타 대대/군본부/군수부대 403, 군사경찰단장·사단장=상위 편성 전체, hr·admin=전체)
 - 전입 신청 → 중대장 승인 → 명부 자동 편입 + 감사 로그
 - 포인트 일일 지급 한도 없음 (150 → +60 200 → +500 200 → +40 200 → -30 차감 · 1회 100,001P 400 안전 상한)
 - 진급 19계급 사다리 · 2단계 점프 · 3단계 400 · 기간당 2단계 409 · 인사과 추천 → 대대장 최종 승인

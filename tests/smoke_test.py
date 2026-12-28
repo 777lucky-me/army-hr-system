@@ -889,11 +889,14 @@ def main() -> int:
         print("\n[4] company_cmd(중대장 · 이중대) — 전입 승인 → 정식 편입 · 휴가 승인 · 중대원 보직 변경 · 상벌 추천")
         cc = login_discord_user(base, "cc1")
         cc_me2 = cc.get(base + "/auth/me", timeout=10).json()["user"]
-        check("company_cmd: 로컬 로그인 → company_cmd 권한 목록 확인",
-              {"enlistment.review", "leave.approve", "leave.view", "member.position.edit", "notice.write", "recommendation.create", "recommendation.view", "roster.view"} <= set(cc_me2["permissions"])
-              and not ({"transfer.approve", "promotion.approve", "promotion.review", "points.grant", "member.edit", "ban.manage", "notice.manage", "audit.view", "role.manage"} & set(cc_me2["permissions"])), str(cc_me2["permissions"]))
+        check("company_cmd: 로컬 로그인 → company_cmd 권한 목록 확인 (소속 본부 포인트 지급·차감 포함)",
+              {"enlistment.review", "leave.approve", "leave.view", "member.position.edit", "notice.write", "recommendation.create", "recommendation.view", "roster.view", "points.view", "points.grant"} <= set(cc_me2["permissions"])
+              and not ({"transfer.approve", "promotion.approve", "promotion.review", "member.edit", "ban.manage", "notice.manage", "audit.view", "role.manage"} & set(cc_me2["permissions"])), str(cc_me2["permissions"]))
         cm = cc.get(base + "/api/hq/members", timeout=10).json()
-        check("company_cmd: 명부 조회 200 · 포인트 필드 비노출", cm["total"] == 6 and "points" not in cm["items"][0])
+        cm_by_id = {m["id"]: m for m in cm["items"]}
+        check("company_cmd: 명부 조회 200 · 스쿠프 밖(玄雪) 포인트 필드 비노출 · 소속(1중대) 인원 포인트 필드 노출",
+              cm["total"] == 6 and "points" not in cm["items"][0] and "points" in cm_by_id[cc_member_id],
+              json.dumps({"out_pts": "points" in cm["items"][0], "in_pts": "points" in cm_by_id.get(cc_member_id, {})}, ensure_ascii=False))
 
         el = cc.get(base + "/api/hq/enlistments", timeout=10).json()
         pending_items = [x for x in el["items"] if x["status"] == "pending"]
@@ -1074,7 +1077,9 @@ def main() -> int:
         check("recommendations: 사유 공백 → 400 REASON_REQUIRED", r.status_code == 400 and err_code(r)[0] == "REASON_REQUIRED")
         check("recommendations: 중대장 심의 승인 → 403", cc.post(base + f"/api/hq/recommendations/{rec1}/approve", json={}, timeout=10).status_code == 403)
 
-        check("company_cmd: 포인트 지급 → 403", cc.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 5, "reason": "x"}, timeout=10).status_code == 403)
+        r = cc.post(base + "/api/hq/points", json={"member_id": 1, "delta": 5, "reason": "범위 밖 지급 시도"}, timeout=10)
+        check("company_cmd: 스쿠프 밖(玄雪 · 군사경찰단 본부) 포인트 지급 → 403 POINT_SCOPE_MISMATCH",
+              r.status_code == 403 and err_code(r)[0] == "POINT_SCOPE_MISMATCH", r.text[:200])
         check("company_cmd: 명부 수정 → 403", cc.patch(base + f"/api/hq/members/{soldier1_member_id}", json={"note": "x"}, timeout=10).status_code == 403)
         check("company_cmd: 진급 승인 / 추천 → 403", cc.post(base + f"/api/hq/promotions/{promo1}/approve", json={}, timeout=10).status_code == 403 and cc.post(base + f"/api/hq/promotions/{promo1}/recommend", json={}, timeout=10).status_code == 403)
         check("company_cmd: 제명 → 403", cc.post(base + "/api/hq/bans", json={"member_id": 1, "reason": "x"}, timeout=10).status_code == 403)
@@ -1084,9 +1089,9 @@ def main() -> int:
         print("\n[5] battalion_cmd(대대장 · 최대대) — 산하 중대 전입 반려 · 진급 최종 승인 · 전출 · 중대장 임명 · 제명 · 공지 게시")
         bc = login_discord_user(base, "bc1")
         bc_me2 = bc.get(base + "/auth/me", timeout=10).json()["user"]
-        check("battalion_cmd: 로컬 로그인 → 권한 목록 확인 (중대장 전체 + 전출·진급승인·제명·공지게시·상벌심의)",
-              {"transfer.approve", "promotion.approve", "ban.manage", "recommendation.review", "notice.manage", "enlistment.review", "leave.approve", "member.position.edit"} <= set(bc_me2["permissions"])
-              and not ({"points.grant", "member.edit", "role.manage", "audit.view", "loginlog.view", "users.view"} & set(bc_me2["permissions"])), str(bc_me2["permissions"]))
+        check("battalion_cmd: 로컬 로그인 → 권한 목록 확인 (중대장 전체 + 전출·진급승인·제명·공지게시·상벌심의 + 소속 본부 포인트)",
+              {"transfer.approve", "promotion.approve", "ban.manage", "recommendation.review", "notice.manage", "enlistment.review", "leave.approve", "member.position.edit", "points.view", "points.grant"} <= set(bc_me2["permissions"])
+              and not ({"member.edit", "role.manage", "audit.view", "loginlog.view", "users.view"} & set(bc_me2["permissions"])), str(bc_me2["permissions"]))
 
         # 박일병(2중대) 전입 반려 — 1대대장은 산하 중대(1중대·2중대)를 승인·반려할 수 있다
         r = bc.post(base + f"/api/hq/enlistments/{soldier2_enl}/reject", json={"note": "2중대 정원 마감"}, timeout=10)
@@ -1184,7 +1189,9 @@ def main() -> int:
         check("notices: 공지 삭제 → 200 · 공개 404", r.status_code == 200 and anon.get(base + f"/api/public/news/{nid}", timeout=10).status_code == 404)
         check("notices: 없는 공지 삭제 → 404", bc.delete(base + "/api/hq/notices/99999", timeout=10).status_code == 404)
 
-        check("battalion_cmd: 포인트 지급 → 403", bc.post(base + "/api/hq/points", json={"member_id": soldier1_member_id, "delta": 5, "reason": "x"}, timeout=10).status_code == 403)
+        r = bc.post(base + "/api/hq/points", json={"member_id": 1, "delta": 5, "reason": "범위 밖 지급 시도"}, timeout=10)
+        check("battalion_cmd: 스쿠프 밖(玄雪 · 군사경찰단 본부) 포인트 지급 → 403 POINT_SCOPE_MISMATCH",
+              r.status_code == 403 and err_code(r)[0] == "POINT_SCOPE_MISMATCH", r.text[:200])
         check("battalion_cmd: 명부 수정 → 403", bc.patch(base + f"/api/hq/members/{soldier1_member_id}", json={"note": "x"}, timeout=10).status_code == 403)
         check("battalion_cmd: 역할 매핑 / 감사 로그 / 접속 기록 / 사용자 → 403", all(bc.get(base + p, timeout=10).status_code == 403 for p in ["/api/hq/role_mappings", "/api/hq/audit_logs", "/api/hq/login_logs", "/api/hq/users"]))
 
@@ -1385,8 +1392,8 @@ def main() -> int:
         role_tabs = {
             "member": (member, ["myinfo", "promotions", "leaves"]),
             "hr": (hr, ["myinfo", "promotions", "leaves", "points", "members"]),
-            "company_cmd": (cc, ["myinfo", "enlistments", "promotions", "leaves", "members", "notices", "recommendations"]),
-            "battalion_cmd": (bc, ["myinfo", "enlistments", "promotions", "leaves", "members", "notices", "recommendations", "bans"]),
+            "company_cmd": (cc, ["myinfo", "enlistments", "promotions", "leaves", "points", "members", "notices", "recommendations"]),
+            "battalion_cmd": (bc, ["myinfo", "enlistments", "promotions", "leaves", "points", "members", "notices", "recommendations", "bans"]),
             "admin": (ad, all_tabs),
         }
         for tier_name, (sess, allowed) in role_tabs.items():
@@ -2467,6 +2474,177 @@ def main() -> int:
                   and set(me_army2["permissions"]) == set(_hr_rules.permissions_for("member")),
                   json.dumps({"eff": me_army2.get("effective_tier"), "label": me_army2.get("effective_tier_label"),
                               "perms": len(me_army2.get("permissions") or [])}, ensure_ascii=False)[:300])
+
+            # ── 포인트 지급·조회 스코프 — 소속 본부(company_cmd·battalion_cmd)는 본인 부대 트리(산하 포함)만 ──
+            print("  -- 소속 본부 포인트 지급·조회 스코프")
+            check("rules.point_scope_mode: admin·hr=all · company_cmd·battalion_cmd=unit · 그 외=none",
+                  _hr_rules.point_scope_mode("admin") == "all" and _hr_rules.point_scope_mode("hr") == "all"
+                  and _hr_rules.point_scope_mode("battalion_cmd") == "unit" and _hr_rules.point_scope_mode("company_cmd") == "unit"
+                  and _hr_rules.point_scope_mode("member") == "none" and _hr_rules.point_scope_mode(None) == "none")
+            check("rules.point_scope_root: 대대장(대대)=본인 대대 · 군사경찰단장(본부)=상위 군사경찰단 · 사단장(본부)=상위 사단 · 육군본부=본인 부대",
+                  _hr_rules.point_scope_root(9, "battalion", 5, "corps", "battalion_cmd") == 9
+                  and _hr_rules.point_scope_root(6, "command", 5, "corps", "battalion_cmd") == 5
+                  and _hr_rules.point_scope_root(4, "command", 3, "division", "battalion_cmd") == 3
+                  and _hr_rules.point_scope_root(30, "command", 29, "logistics", "battalion_cmd") == 29
+                  and _hr_rules.point_scope_root(2, "headquarters", 1, "root", "battalion_cmd") == 2
+                  and _hr_rules.point_scope_root(6, "command", 5, "corps", "company_cmd") == 6)
+
+            # 인사과(hr) 계정 — 군사경찰단 인사과 · 인사과장(users.tier=member · 보직으로 effective hr) → 전체 스코프
+            s_pthr, m_pthr, e_pthr, st_pthr = sc_register("scopehr", "권인사", 7, 14)
+            rr = sc_admin.post(base6 + f"/api/hq/enlistments/{e_pthr}/approve", json={"note": "인사과장 배치"}, timeout=10) if e_pthr else None
+            check("포인트 스코프 준비: 인사과장(군사경찰단 인사과 · effective hr) 가입·승인 → 200",
+                  st_pthr == 200 and rr is not None and rr.status_code == 200, f"status={st_pthr}")
+
+            mem6 = sc_admin.get(base6 + "/api/hq/members", timeout=10).json()["items"]
+            by6_name = {m["display_name"]: m for m in mem6}
+            id_1co = by6_name["칠일중"]["id"]        # 군사경찰단 제1대대 1중대 (unit 10)
+            id_2co = by6_name["공이중"]["id"]        # 군사경찰단 제1대대 2중대 (unit 13)
+            id_1bn = by6_name["팔일대"]["id"]        # 군사경찰단 제1대대 본부 (unit 9)
+            id_2bn = m_2bn                            # 군사경찰단 제2대대장 (unit 16)
+            id_mphq = 1                               # 玄雪 · 군사경찰단 본부 (unit 6)
+            id_logi = by6_name["군수신청"]["id"]      # 군수부대 1중대 (unit 32)
+            id_army = by6_name["수권신청"]["id"]      # 육군본부 (unit 2)
+            id_3dhq = by6_name["사단본"]["id"]        # 제3보병사단 본부 (unit 4)
+            check("포인트 스코프 준비: 대상 인원 확인 (1중대·2중대·1대대 본부·2대대장·玄雪·군수부대·육군본부·3사단 본부)",
+                  all([id_1co, id_2co, id_1bn, id_2bn, id_mphq, id_logi, id_army, id_3dhq]),
+                  json.dumps({"1co": id_1co, "2co": id_2co, "1bn": id_1bn, "2bn": id_2bn, "logi": id_logi, "army": id_army, "3dhq": id_3dhq}, ensure_ascii=False))
+
+            def pt_grant(sess, mid, delta, reason, category="활동"):
+                return sess.post(base6 + "/api/hq/points",
+                                 json={"member_id": mid, "delta": delta, "reason": reason, "category": category}, timeout=10)
+
+            # ① 중대장(company_cmd · 1중대 한일중) — 소속 1중대원 200 · 타 부대 403
+            r = pt_grant(s_1co, id_1co, 30, "1중대 훈련 참가")
+            check("포인트 스코프: 1중대장 → 소속 1중대원 지급 → 200 · 잔액 30P",
+                  r.status_code == 200 and (r.json().get("summary") or {}).get("total") == 30, r.text[:240])
+            r_deny = pt_grant(s_1co, id_2co, 10, "타 중대원 지급 시도")
+            r_deny2 = pt_grant(s_1co, id_1bn, -5, "상위 대대 본부원 차감 시도")
+            r_deny3 = pt_grant(s_1co, id_mphq, 10, "군사경찰단 본부원 지급 시도")
+            check("포인트 스코프: 1중대장 → 2중대원·제1대대 본부원·군사경찰단 본부(玄雪) 지급/차감 → 모두 403 POINT_SCOPE_MISMATCH",
+                  all(x.status_code == 403 and err_code(x)[0] == "POINT_SCOPE_MISMATCH" for x in (r_deny, r_deny2, r_deny3))
+                  and "소속 부대" in (err_code(r_deny)[1] or {}).get("error", {}).get("message", ""), r_deny.text[:200])
+            lp_1co = s_1co.get(base6 + "/api/hq/points", timeout=10)
+            d_1co = lp_1co.json() if lp_1co.status_code == 200 else {}
+            check("포인트 스코프: 1중대장 GET /api/hq/points → 200 · 소속 1중대 내역만(1건) · 오늘 합계 30P · scope.all=false",
+                  lp_1co.status_code == 200 and d_1co.get("total") == 1
+                  and d_1co["items"][0]["member_id"] == id_1co and d_1co.get("granted_today_total") == 30
+                  and d_1co.get("scope", {}).get("all") is False and d_1co.get("scope", {}).get("unit_ids") == [10],
+                  json.dumps({"total": d_1co.get("total"), "today": d_1co.get("granted_today_total"), "scope": d_1co.get("scope")}, ensure_ascii=False))
+            lp_out = s_1co.get(base6 + "/api/hq/points", params={"member_id": id_2co}, timeout=10)
+            check("포인트 스코프: 1중대장 → 타 중대원 필터 조회 → 403 POINT_SCOPE_MISMATCH",
+                  lp_out.status_code == 403 and err_code(lp_out)[0] == "POINT_SCOPE_MISMATCH", lp_out.text[:200])
+            mlist_1co = {m["id"]: m for m in s_1co.get(base6 + "/api/hq/members", timeout=10).json()["items"]}
+            mdetail_in = s_1co.get(base6 + f"/api/hq/members/{id_1co}", timeout=10).json()["member"]
+            mdetail_out = s_1co.get(base6 + f"/api/hq/members/{id_2co}", timeout=10).json()["member"]
+            check("포인트 스코프: 1중대장 명부 — 소속 1중대원 points·내역 노출 · 타 부대원 points 비노출·내역 비움",
+                  "points" in mlist_1co[id_1co] and "points" not in mlist_1co[id_2co]
+                  and "points" in mdetail_in and len(mdetail_in.get("points_ledger") or []) == 1
+                  and "points" not in mdetail_out and mdetail_out.get("points_ledger") == [],
+                  json.dumps({"in_pts": "points" in mlist_1co[id_1co], "out_pts": "points" in mlist_1co[id_2co]}, ensure_ascii=False))
+
+            # ② 대대장(battalion_cmd · 제1대대 최일대) — 소속 대대 본부·산하 중대 200 · 타 대대/다른 최상위 부대 403
+            r1 = pt_grant(s_1bn, id_1bn, 20, "대대 본부 지급")
+            r2 = pt_grant(s_1bn, id_1co, 15, "산하 1중대원 지급")
+            r3 = pt_grant(s_1bn, id_2co, 25, "산하 2중대원 지급")
+            check("포인트 스코프: 1대대장 → 소속 대대 본부 · 산하 1중대 · 2중대원 지급 → 모두 200",
+                  all(x.status_code == 200 for x in (r1, r2, r3))
+                  and (r2.json().get("summary") or {}).get("total") == 45 and (r3.json().get("summary") or {}).get("total") == 25,
+                  f"{r1.status_code}/{r2.status_code}/{r3.status_code} " + r2.text[:160])
+            b1 = pt_grant(s_1bn, id_mphq, 10, "玄雪 지급 시도")
+            b2 = pt_grant(s_1bn, id_2bn, 10, "타 대대(제2대대장) 지급 시도")
+            b3 = pt_grant(s_1bn, id_army, 10, "육군본부 지급 시도")
+            b4 = pt_grant(s_1bn, id_logi, 10, "군수부대 지급 시도")
+            b5 = pt_grant(s_1bn, id_3dhq, 10, "제3보병사단 본부 지급 시도")
+            check("포인트 스코프: 1대대장 → 타 대대·군사경찰단 본부(玄雪)·육군본부·군수부대·3사단 본부 지급 → 모두 403 POINT_SCOPE_MISMATCH",
+                  all(x.status_code == 403 and err_code(x)[0] == "POINT_SCOPE_MISMATCH" for x in (b1, b2, b3, b4, b5)), b2.text[:200])
+            lp_1bn = s_1bn.get(base6 + "/api/hq/points", timeout=10).json()
+            check("포인트 스코프: 1대대장 GET /api/hq/points → 200 · 1대대 트리(본부·1중대·2중대) 내역 4건만 · 오늘 합계 90P",
+                  lp_1bn.get("total") == 4 and all(x["member_id"] in {id_1bn, id_1co, id_2co} for x in lp_1bn.get("items", []))
+                  and lp_1bn.get("granted_today_total") == 90
+                  and lp_1bn.get("scope", {}).get("unit_ids") == [9, 10, 13],
+                  json.dumps({"total": lp_1bn.get("total"), "today": lp_1bn.get("granted_today_total"), "scope": lp_1bn.get("scope")}, ensure_ascii=False))
+
+            # ③ 제2대대장 — 1대대 1중대원 지급 시도 403
+            r_2bn_deny = pt_grant(s_2bn, id_1co, 10, "타 대대(1대대 1중대) 지급 시도")
+            check("포인트 스코프: 2대대장 → 1대대 1중대원 지급 → 403 POINT_SCOPE_MISMATCH",
+                  r_2bn_deny.status_code == 403 and err_code(r_2bn_deny)[0] == "POINT_SCOPE_MISMATCH", r_2bn_deny.text[:200])
+
+            # ④ 군사경찰단장(본부· battalion_cmd) — 상위 편성(군사경찰단) 전체가 스코프
+            r1 = pt_grant(s_mp, id_mphq, 40, "단 본부 지급")
+            r2 = pt_grant(s_mp, id_2bn, 10, "산하 제2대대장 지급")
+            r3 = pt_grant(s_mp, m_pthr, 5, "산하 인사과장 지급")
+            check("포인트 스코프: 군사경찰단장(본부) → 군사경찰단 트리 — 단 본부(玄雪)·산하 제2대대장·인사과장 지급 → 200",
+                  all(x.status_code == 200 for x in (r1, r2, r3))
+                  and (r1.json().get("summary") or {}).get("total") == 40 and (r2.json().get("summary") or {}).get("total") == 10,
+                  f"{r1.status_code}/{r2.status_code}/{r3.status_code} " + r1.text[:160])
+            d1 = pt_grant(s_mp, id_logi, 10, "군수부대 지급 시도")
+            d2 = pt_grant(s_mp, id_army, 10, "육군본부 지급 시도")
+            d3 = pt_grant(s_mp, id_3dhq, 10, "제3보병사단 본부 지급 시도")
+            check("포인트 스코프: 군사경찰단장 → 군수부대·육군본부·3사단 본부 지급 → 모두 403 POINT_SCOPE_MISMATCH",
+                  all(x.status_code == 403 and err_code(x)[0] == "POINT_SCOPE_MISMATCH" for x in (d1, d2, d3)), d1.text[:200])
+            lp_mp = s_mp.get(base6 + "/api/hq/points", timeout=10).json()
+            check("포인트 스코프: 군사경찰단장 GET /api/hq/points → 200 · 군사경찰단 트리만(scope.unit_ids = 군사경찰단 하위 전체)",
+                  lp_mp.get("scope", {}).get("all") is False
+                  and set(lp_mp.get("scope", {}).get("unit_ids", [])) == {5, 6, 7, 8, 9, 10, 13, 16, 17, 20}
+                  and all(x["member_id"] not in (id_logi, id_army) for x in lp_mp.get("items", [])),
+                  json.dumps(lp_mp.get("scope"), ensure_ascii=False))
+
+            # ⑤ 사단장(본부· battalion_cmd) — 상위 편성(제3보병사단) 전체가 스코프
+            r1 = pt_grant(s_3d, id_3dhq, 12, "사단 본부 지급")
+            check("포인트 스코프: 사단장(본부) → 제3보병사단 본부원 지급 → 200",
+                  r1.status_code == 200 and (r1.json().get("summary") or {}).get("total") == 12, r1.text[:200])
+            r2 = pt_grant(s_3d, id_1co, 10, "군사경찰단 1중대원 지급 시도")
+            r3 = pt_grant(s_3d, id_mphq, 10, "玄雪 지급 시도")
+            check("포인트 스코프: 사단장 → 타 최상위 부대(군사경찰단 1중대·본부) 지급 → 모두 403 POINT_SCOPE_MISMATCH",
+                  all(x.status_code == 403 and err_code(x)[0] == "POINT_SCOPE_MISMATCH" for x in (r2, r3)), r2.text[:200])
+            lp_3d = s_3d.get(base6 + "/api/hq/points", timeout=10).json()
+            check("포인트 스코프: 사단장 GET /api/hq/points → 200 · 제3보병사단 트리만(scope.unit_ids = 3사단 하위 전체)·1건",
+                  set(lp_3d.get("scope", {}).get("unit_ids", [])) == {3, 4, 23, 24, 25, 26, 27, 28}
+                  and lp_3d.get("total") == 1,
+                  json.dumps(lp_3d.get("scope"), ensure_ascii=False))
+
+            # ⑥ 인사과(hr) — 전체 스코프 · 전 부대 지급/조회 200
+            h0 = s_pthr.get(base6 + "/api/hq/points", timeout=10).json()
+            check("포인트 스코프: 인사과(hr · 보직 인사과장) GET /api/hq/points → 200 · scope.all=true · 전체 8건/157P",
+                  h0.get("scope", {}).get("all") is True and h0.get("total") == 8 and h0.get("granted_today_total") == 157,
+                  json.dumps({"scope": h0.get("scope"), "total": h0.get("total"), "today": h0.get("granted_today_total")}, ensure_ascii=False))
+            h1 = pt_grant(s_pthr, id_1co, 5, "인사과 전 부대 지급 1")
+            h2 = pt_grant(s_pthr, id_mphq, 5, "인사과 전 부대 지급 2")
+            h3 = pt_grant(s_pthr, id_logi, 5, "인사과 전 부대 지급 3")
+            check("포인트 스코프: 인사과(hr) → 타 부대(1중대·군사경찰단 본부·군수부대) 전부 지급 200",
+                  all(x.status_code == 200 for x in (h1, h2, h3)), f"{h1.status_code}/{h2.status_code}/{h3.status_code}")
+
+            # ⑦ 총관리자(admin) — 전체 스코프 유지
+            a1 = pt_grant(sc_admin, id_logi, 10, "총관리자 군수부대 지급")
+            a2 = pt_grant(sc_admin, id_1co, 7, "총관리자 1중대 지급")
+            check("포인트 스코프: 총관리자(admin) → 군수부대·1중대 등 전체 인원 지급 → 200",
+                  all(x.status_code == 200 for x in (a1, a2)), f"{a1.status_code}/{a2.status_code}")
+            ad_lp = sc_admin.get(base6 + "/api/hq/points", timeout=10).json()
+            check("포인트 스코프: 총관리자 GET /api/hq/points → scope.all=true · 전체 13건 · 오늘 합계 189P",
+                  ad_lp.get("scope", {}).get("all") is True and ad_lp.get("total") == 13 and ad_lp.get("granted_today_total") == 189,
+                  json.dumps({"scope": ad_lp.get("scope"), "total": ad_lp.get("total"), "today": ad_lp.get("granted_today_total")}, ensure_ascii=False))
+
+            # ⑧ 단원(member) — 포인트 탭 미노출 · 포인트 API 403 유지
+            s_pt_mem = login_discord_user(base6, "app1co")   # 칠일중 · 군사경찰 (member)
+            mem_html6 = s_pt_mem.get(base6 + "/hq", timeout=10).text
+            r_get = s_pt_mem.get(base6 + "/api/hq/points", timeout=10)
+            r_post = pt_grant(s_pt_mem, id_1co, 5, "단원 지급 시도")
+            check("포인트 스코프: member(칠일중) /hq 포인트 탭·패널 미노출 · GET/POST /api/hq/points → 403",
+                  'data-tab="points"' not in mem_html6 and 'id="panel-points"' not in mem_html6
+                  and r_get.status_code == 403 and r_post.status_code == 403,
+                  f"get={r_get.status_code} post={r_post.status_code}")
+
+            # ⑨ /hq HTML — 중대장·대대장 포인트 관리 탭·패널 렌더 · hq.js 스코프 필터 포함
+            h_1co = s_1co.get(base6 + "/hq", timeout=10).text
+            h_1bn = s_1bn.get(base6 + "/hq", timeout=10).text
+            hq_js_src = requests.get(base6 + "/static/js/hq.js", timeout=10).text
+            check("포인트 스코프 UI: 중대장·대대장 /hq 포인트 관리 탭·패널·지급 폼·필터 렌더 · overview/역할 탭 없음 · hq.js 스코프 필터 포함",
+                  all(k in h_1co for k in ['data-tab="points"', 'id="panel-points"', 'id="pointsForm"', 'id="pointsMember"', 'id="pointsFilter"'])
+                  and all(k in h_1bn for k in ['data-tab="points"', 'id="panel-points"', 'id="pointsForm"', 'id="pointsMember"', 'id="pointsFilter"'])
+                  and 'data-tab="overview"' not in h_1co and 'data-tab="overview"' not in h_1bn
+                  and 'data-tab="roles"' not in h_1co and 'data-tab="roles"' not in h_1bn
+                  and all(k in hq_js_src for k in ["hasScopedPointGrant", "pointScopeUnitIds", "pointCandidateMembers", "point_scope"]),
+                  "points tab/panel or hq.js scope filter missing")
         finally:
             try:
                 p6.send_signal(signal.SIGTERM); p6.wait(timeout=8)
@@ -2553,8 +2731,8 @@ def main() -> int:
             check("대대장(member): effective_tier=battalion_cmd · effective_tier_label='대대장' (단원 아님) · 권한 집합",
                   me_bn.get("tier") == "member" and me_bn.get("effective_tier") == "battalion_cmd"
                   and me_bn.get("effective_tier_label") == "대대장"
-                  and {"notice.write", "notice.manage", "promotion.approve", "transfer.approve", "ban.manage", "enlistment.review", "leave.approve", "member.position.edit"} <= set(me_bn["permissions"])
-                  and not ({"points.grant", "member.edit", "role.manage", "audit.view", "users.view"} & set(me_bn["permissions"])),
+                  and {"notice.write", "notice.manage", "promotion.approve", "transfer.approve", "ban.manage", "enlistment.review", "leave.approve", "member.position.edit", "points.view", "points.grant"} <= set(me_bn["permissions"])
+                  and not ({"member.edit", "role.manage", "audit.view", "users.view"} & set(me_bn["permissions"])),
                   json.dumps({"tier": me_bn.get("tier"), "eff": me_bn.get("effective_tier"), "label": me_bn.get("effective_tier_label"), "perms": len(me_bn.get("permissions") or [])}, ensure_ascii=False)[:300])
             check("대대장(member): /hq 상단 칩 '대대장'(tier-battalion_cmd) · '단원' 표시 없음 · 공지 관리 탭·패널·즉시 게시 체크박스 노출",
                   'class="tier-chip tier-battalion_cmd">대대장</span>' in bn_html
@@ -2606,6 +2784,13 @@ def main() -> int:
             r3 = s_bn.post(base7 + f"/api/hq/enlistments/{a_other_bn}/approve", json={}, timeout=10)
             check("대대장(member): 타 대대(2대대 3중대) 전입 승인 → 403 APPROVER_SCOPE_MISMATCH",
                   r3.status_code == 403 and err_code(r3)[0] == "APPROVER_SCOPE_MISMATCH", r3.text[:200])
+            # 보직으로 승격된 대대장(member)의 포인트 스코프 — 산하 1중대원 200 · 타 부서(인사과) 403
+            mem7 = {m["display_name"]: m for m in pt_admin.get(base7 + "/api/hq/members", timeout=10).json()["items"]}
+            pt_bn_ok = s_bn.post(base7 + "/api/hq/points", json={"member_id": mem7["갑일중"]["id"], "delta": 10, "reason": "보직 대대장 산하 중대 지급", "category": "활동"}, timeout=10)
+            pt_bn_no = s_bn.post(base7 + "/api/hq/points", json={"member_id": m_hr, "delta": 10, "reason": "보직 대대장 타 부서 지급 시도", "category": "활동"}, timeout=10)
+            check("대대장(member · 보직): 포인트 지급 — 산하 1중대원 200 · 타 부서(인사과장 m_hr) 403 POINT_SCOPE_MISMATCH",
+                  pt_bn_ok.status_code == 200 and pt_bn_no.status_code == 403 and err_code(pt_bn_no)[0] == "POINT_SCOPE_MISMATCH",
+                  pt_bn_ok.text[:160] + " / " + pt_bn_no.text[:160])
             # 명부 API 의 4단 구성 데이터(보직·소속·직책·계급)
             mem_bn = s_bn.get(base7 + "/api/hq/members", timeout=10).json()
             row_bn = [x for x in mem_bn["items"] if x["id"] == m_bn][0]
@@ -2655,6 +2840,12 @@ def main() -> int:
             r2 = s_co.post(base7 + f"/api/hq/enlistments/{a_other_co}/approve", json={}, timeout=10)
             check("중대장(member): 타 중대(2중대) 전입 승인 → 403 APPROVER_SCOPE_MISMATCH",
                   r2.status_code == 403 and err_code(r2)[0] == "APPROVER_SCOPE_MISMATCH", r2.text[:200])
+            # 보직으로 승격된 중대장(member)의 포인트 스코프 — 소속 1중대원 200 · 타 부대(1대대 본부) 403
+            pt_co_ok = s_co.post(base7 + "/api/hq/points", json={"member_id": mem7["갑일중"]["id"], "delta": 20, "reason": "보직 중대장 소속 중대 지급", "category": "활동"}, timeout=10)
+            pt_co_no = s_co.post(base7 + "/api/hq/points", json={"member_id": mem7["갑일대"]["id"], "delta": 5, "reason": "보직 중대장 타 부대 지급 시도", "category": "활동"}, timeout=10)
+            check("중대장(member · 보직): 포인트 지급 — 소속 1중대원 200 · 타 부대(1대대 본부 갑일대) 403 POINT_SCOPE_MISMATCH",
+                  pt_co_ok.status_code == 200 and pt_co_no.status_code == 403 and err_code(pt_co_no)[0] == "POINT_SCOPE_MISMATCH",
+                  pt_co_ok.text[:160] + " / " + pt_co_no.text[:160])
 
             # ── ③ 인사과장 (users.tier=member · 보직 인사과장) ──
             me_hr = s_hr.get(base7 + "/auth/me", timeout=10).json()["user"]

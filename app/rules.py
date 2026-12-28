@@ -15,15 +15,15 @@ CONSENT_VERSION = "2.1"
 # 권한 없는 탭은 HTML 자체에서 렌더링하지 않는다 (ZERO-LEAK UI).
 #   member        : 내 정보 + 본인 신청(진급·휴가·전출) — 전입 신청은 Discord 로그인 직후 /register 에서 1회 제출
 #   hr            : + 포인트 관리 · 인원 명부 · 진급 검토
-#   company_cmd   : + 전입 심사 · 휴가 관리 · 소속 중대 보직 · 중대 공지 · 상벌 추천
-#   battalion_cmd : + 전출 승인 · 진급 최종 승인 · 중대장 임명/보직 · 제명 관리 · 상벌 심의 · 공지 관리
+#   company_cmd   : + 전입 심사 · 휴가 관리 · 소속 중대 보직 · 소속 부대 포인트 지급/차감(본인 중대 트리) · 중대 공지 · 상벌 추천
+#   battalion_cmd : + 전출 승인 · 진급 최종 승인 · 중대장 임명/보직 · 제명 관리 · 소속 부대 포인트 지급/차감(본인 대대 트리) · 상벌 심의 · 공지 관리
 #   admin         : 전체 (역할·권한 · 사용자 계정 · 감사 로그 · 접속 기록 포함)
 # 'enlistments'(전입 심사) 탭은 승인 권한(enlistment.review)을 가진 티어(company_cmd·battalion_cmd·admin)에만 노출한다.
 TIER_TABS: dict[str, list[str]] = {
     "member": ["myinfo", "promotions", "leaves"],
     "hr": ["myinfo", "promotions", "leaves", "points", "members"],
-    "company_cmd": ["myinfo", "enlistments", "promotions", "leaves", "members", "recommendations", "notices"],
-    "battalion_cmd": ["myinfo", "enlistments", "promotions", "leaves", "members", "recommendations", "bans", "notices"],
+    "company_cmd": ["myinfo", "enlistments", "promotions", "leaves", "points", "members", "recommendations", "notices"],
+    "battalion_cmd": ["myinfo", "enlistments", "promotions", "leaves", "points", "members", "recommendations", "bans", "notices"],
     "admin": ["overview", "myinfo", "settlement", "enlistments", "promotions", "leaves", "members",
               "points", "recommendations", "bans", "notices", "roles", "users", "audit", "loginlogs"],
 }
@@ -113,6 +113,48 @@ def tabs_for(tier: str, effective_tier: str | None = None) -> list[dict]:
 # 일일 포인트 지급 한도 없음 (무제한). 1회 입력 안전 상한만 routes_hq.create_point 에서 검사한다.
 DAILY_POINT_LIMIT = None
 POINT_MAX_PER_GRANT = 100000  # 악의적/오타 방지용 1회 안전 상한
+
+# ── 포인트 지급·조회 스코프 (소속 본부) ──────────────────────────────────
+#   · admin · hr      : 전체 인원 대상
+#   · company_cmd     : 본인 소속 부대(중대) 및 하위 부대 트리 인원만
+#   · battalion_cmd   : 본인 소속 부대(대대) 및 하위 부대 트리 인원만
+#     (단, 소속 부대가 지휘부(command — 사단 본부·군사경찰단 본부·군수부대 본부)이면
+#      상위 편성(사단·군사경찰단·군수부대) 전체를 지휘 범위로 본다 — 예: 군사경찰단장 → 군사경찰단 전체)
+#   · 그 외(단원 등)     : 대상 없음
+POINT_FULL_SCOPE_TIERS = ("admin", "hr")
+POINT_SCOPED_TIERS = ("company_cmd", "battalion_cmd")
+POINT_COMMAND_HQ_PARENT_KINDS = ("division", "corps", "logistics")
+
+
+def point_scope_mode(effective_tier: str | None) -> str:
+    """포인트 권한 스코프 모드 — 'all'(전체) · 'unit'(소속 부대 트리) · 'none'(대상 없음)."""
+    if effective_tier in POINT_FULL_SCOPE_TIERS:
+        return "all"
+    if effective_tier in POINT_SCOPED_TIERS:
+        return "unit"
+    return "none"
+
+
+def point_scope_root(
+    unit_id: int,
+    unit_kind: str | None,
+    parent_id: int | None,
+    parent_kind: str | None,
+    effective_tier: str | None,
+) -> int:
+    """포인트 지급·조회 스코프의 기준 부대 id — 이 부대의 subtree 전체가 스코프가 된다.
+
+    battalion_cmd 이면서 소속 부대가 지휘부(command)이고 상위 편성이 사단·군사경찰단·군수부대이면
+    상위 편성 전체를 지휘 범위로 본다. 그 밖에는 본인 소속 부대 그대로다.
+    """
+    if (
+        effective_tier == "battalion_cmd"
+        and unit_kind == "command"
+        and parent_id is not None
+        and parent_kind in POINT_COMMAND_HQ_PARENT_KINDS
+    ):
+        return int(parent_id)
+    return int(unit_id)
 PROMOTION_MAX_STEPS_PER_PERIOD = 2
 
 # 대한민국 육군 공식 계급 19단계
@@ -134,8 +176,8 @@ TIER_LABELS = {
 TIER_DESCRIPTIONS = {
     "member": "본인 정보 조회 · 휴가·전출 신청 · 진급 신청 (가입·전입 신청은 Discord 로그인 직후 전입 신청 페이지에서)",
     "hr": "포인트 지급/차감(일일 한도 없음) · 포인트 내역 · 인원 명부 수정 · 진급 검토/추천",
-    "company_cmd": "소속 중대 전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 중대 공지 작성 · 상벌 추천",
-    "battalion_cmd": "중대장 권한 전체 + 소속 대대 전입 승인/반려 · 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 제명 등록/해제",
+    "company_cmd": "소속 중대 전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 소속 중대(산하 포함) 포인트 지급/차감 · 중대 공지 작성 · 상벌 추천",
+    "battalion_cmd": "중대장 권한 전체 + 소속 대대 전입 승인/반려 · 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 소속 대대(산하 포함) 포인트 지급/차감 · 제명 등록/해제",
     "admin": "전체 권한 + 역할/권한 매핑 · 감사 로그 · 접속 기록 · 공지 게시/삭제",
 }
 # 상위 티어 판정 우선순위 (여러 역할 보유 시)
@@ -183,12 +225,14 @@ TIER_PERMISSIONS: dict[str, set[str]] = {
     "company_cmd": {
         "enlistment.apply", "leave.apply", "promotion.apply",
         "roster.view", "enlistment.review", "leave.view", "leave.approve",
+        "points.view", "points.grant",  # 소속 부대(중대) 트리 인원에 한정 — routes_hq._point_scope_unit_ids
         "member.position.edit", "notice.write", "recommendation.create",
         "recommendation.view", "settlement.view_all",
     },
     "battalion_cmd": {
         "enlistment.apply", "leave.apply", "promotion.apply",
         "roster.view", "enlistment.review", "leave.view", "leave.approve", "transfer.approve",
+        "points.view", "points.grant",  # 소속 부대(대대) 트리 인원에 한정 — routes_hq._point_scope_unit_ids
         "member.position.edit", "promotion.approve",
         "recommendation.create", "recommendation.view", "recommendation.review",
         "ban.manage", "notice.write", "notice.manage", "settlement.view_all",

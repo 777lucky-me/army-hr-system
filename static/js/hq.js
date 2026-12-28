@@ -15,6 +15,7 @@
     members: null,
     self: null,
     selfLoaded: false,
+    pointScope: null,
     activeTab: window.AHR_DEFAULT_TAB || "overview",
     cdTimer: null,
     summary: null,
@@ -67,6 +68,45 @@
       position: s.position, unit: s.unit,
       points: s.points, period_steps_used: (s.period && s.period.steps_used) || 0
     }];
+  }
+  // ── 포인트 스코프 (소속 본부: 중대장·대대장은 본인 부대 트리 인원만 지급·차감) ──
+  function hasScopedPointGrant() {
+    var t = me.effective_tier || me.tier;
+    return has("points.view") && (t === "company_cmd" || t === "battalion_cmd");
+  }
+  function unitSubtreeIds(unitId) {
+    var units = (state.meta && state.meta.units) || [];
+    var children = {};
+    units.forEach(function (u) {
+      if (u.parent_id === null || u.parent_id === undefined) return;
+      (children[u.parent_id] = children[u.parent_id] || []).push(u.id);
+    });
+    var out = [], stack = [Number(unitId)];
+    while (stack.length) {
+      var cur = stack.pop();
+      out.push(cur);
+      (children[cur] || []).forEach(function (c) { stack.push(c); });
+    }
+    return out;
+  }
+  function pointScopeUnitIds() {
+    // null = 전체(총관리자·인사과) · 배열 = 소속 부대 트리(서버 point_scope 우선, 없으면 본인 소속 부대 기준)
+    if (!hasScopedPointGrant()) return null;
+    if (state.pointScope) {
+      if (state.pointScope.all) return null;
+      if (state.pointScope.unit_ids) return state.pointScope.unit_ids;
+    }
+    var s = findSelf();
+    if (!s || !s.unit || s.unit.id === undefined || s.unit.id === null) return [];
+    return unitSubtreeIds(s.unit.id);
+  }
+  function pointCandidateMembers() {
+    var list = candidateMembers();
+    var ids = pointScopeUnitIds();
+    if (ids === null) return list;
+    var allowed = {};
+    ids.forEach(function (id) { allowed[Number(id)] = true; });
+    return list.filter(function (mb) { return mb.unit && allowed[Number(mb.unit.id)]; });
   }
   function rankLabel(r) { return r ? A.rankBadge(r, { noName: false }) : '<span class="chip chip-muted">미부여</span>'; }
 
@@ -146,10 +186,10 @@
     }
   }
 
-  function fillMemberSelect(select, blankLabel) {
+  function fillMemberSelect(select, blankLabel, listOverride) {
     if (!select) return;
     var keep = select.value;
-    var list = candidateMembers();
+    var list = listOverride || candidateMembers();
     var html = blankLabel !== undefined ? '<option value="">' + esc(blankLabel) + "</option>" : "";
     html += list.map(function (mb) {
       var extra = [];
@@ -165,8 +205,9 @@
   function fillAllMemberSelects() {
     fillMemberSelect($("promoMember"));
     fillMemberSelect($("leaveMember"));
-    fillMemberSelect($("pointsMember"));
-    fillMemberSelect($("pointsFilter"), "전체 인원");
+    var pointList = pointCandidateMembers();
+    fillMemberSelect($("pointsMember"), undefined, pointList);
+    fillMemberSelect($("pointsFilter"), "전체 인원", pointList);
     fillMemberSelect($("recMember"));
     fillMemberSelect($("banMember"), "직접 입력");
   }
@@ -185,6 +226,7 @@
     if (state.selfLoaded && !force) return Promise.resolve(state.self);
     return A.api("/api/hq/me").then(function (data) {
       state.self = data.self && data.self.id ? data.self : null;
+      state.pointScope = data.point_scope || null;
       state.selfLoaded = true;
       fillAllMemberSelects();
       return state.self;
@@ -192,7 +234,10 @@
   }
 
   function ensureDataForSelects() {
-    return Promise.all([loadMeta(), has("roster.view") ? loadMembersCache(true) : ensureSelf()]).then(function () {
+    var tasks = [loadMeta(), has("roster.view") ? loadMembersCache(true) : ensureSelf()];
+    // 소속 본부(중대장·대대장) 포인트 드롭다운 필터용 — 서버 스코프(point_scope)를 받아 온다
+    if (has("roster.view") && hasScopedPointGrant()) tasks.push(ensureSelf());
+    return Promise.all(tasks).then(function () {
       fillAllMemberSelects();
     });
   }
@@ -1342,7 +1387,7 @@
     var hintText = $("pointsHintText");
     var meter = $("pointsMeter");
     if (!mb || !mb.points) {
-      hintText.textContent = "인원을 선택하세요";
+      hintText.textContent = pointScopeUnitIds() === null ? "인원을 선택하세요" : "소속 부대(산하 포함) 인원만 지급·차감할 수 있습니다";
       meter.hidden = true;
       meter.querySelector("span").style.width = "0%";
       return;
@@ -1815,6 +1860,7 @@
     buildMobileNav();
     loadMeta().then(function () { fillAllMemberSelects(); }).catch(function () {});
     (has("roster.view") ? loadMembersCache(true) : ensureSelf()).catch(function () {});
+    if (has("roster.view") && hasScopedPointGrant()) ensureSelf().catch(function () {});
     var startTab = window.AHR_DEFAULT_TAB || firstAllowedTab();
     var h = (location.hash || "").replace("#", "");
     if (h && tabAllowed(h)) startTab = h;

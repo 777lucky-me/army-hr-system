@@ -3,8 +3,8 @@
 역할 티어 5단계
   member        : 본인 정보 조회 · 전입 신청 · 휴가·전출 신청 · 진급 신청
   hr (인사과)   : + 인원 명부 조회/수정 · 포인트 지급/차감(일일 한도 없음) · 포인트 내역 · 진급 검토/추천
-  company_cmd   : + 전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 공지(중대 공지) 작성 · 상벌 추천
-  battalion_cmd : 중대장 권한 전체 + 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 제명 · 상벌 심의 · 공지 게시
+  company_cmd   : + 전입 승인/반려 · 휴가 승인/반려 · 소속 중대원 보직 변경 · 소속 중대(산하 포함) 포인트 지급/차감 · 공지(중대 공지) 작성 · 상벌 추천
+  battalion_cmd : 중대장 권한 전체 + 전출 승인/반려 · 진급 최종 승인/반려 · 중대장 임명/보직 변경 · 소속 대대(산하 포함) 포인트 지급/차감 · 제명 · 상벌 심의 · 공지 게시
   admin         : 전체 권한 + 역할/권한 매핑 · 감사 로그 · 접속 기록 · 사용자 권한 관리
 """
 from __future__ import annotations
@@ -80,6 +80,53 @@ def _require_self_scope(user: dict, member_id: int | None, conn) -> int:
     if own is None or own["id"] != member_id:
         raise ApiError(403, "SELF_ONLY", "본인에 대해서만 신청할 수 있습니다.")
     return member_id
+
+
+def _point_scope_unit_ids(conn, user: dict) -> set[int] | None:
+    """포인트 지급·조회 가능 부대 id 집합 (소속 본부 스코프).
+
+    · None  : 전체 인원 대상 — 총관리자(admin)·인사과(hr)
+    · set() : 대상 없음 — 소속 부대가 없는 특수 케이스(500 없이 차단)
+    · set   : 본인 소속 부대 트리(본인 부대 + 하위 부대)만 — company_cmd·battalion_cmd
+      (대대장 이상이 사단 본부·군사경찰단 본부·군수부대 본부 등 지휘부에 있으면 상위 편성 전체)
+    """
+    eff_tier = user.get("effective_tier") or user.get("tier")
+    mode = rules.point_scope_mode(eff_tier)
+    if mode == "all":
+        return None
+    if mode != "unit":
+        return set()
+    member = auth.self_member_row(conn, user)
+    if member is None or member["unit_id"] is None:
+        return set()
+    row = conn.execute(
+        "SELECT id, kind, parent_id FROM units WHERE id = ?", (int(member["unit_id"]),)
+    ).fetchone()
+    if row is None:
+        return set()
+    parent_kind = None
+    if row["parent_id"] is not None:
+        parent = conn.execute("SELECT kind FROM units WHERE id = ?", (row["parent_id"],)).fetchone()
+        parent_kind = parent["kind"] if parent is not None else None
+    root_id = rules.point_scope_root(
+        int(row["id"]), row["kind"], row["parent_id"], parent_kind, eff_tier
+    )
+    return set(repo.subtree_ids(conn, root_id))
+
+
+def _in_point_scope(scope_ids: set[int] | None, member_row) -> bool:
+    """대상 인원이 포인트 스코프 안에 있는지 (scope_ids None = 전체)."""
+    if scope_ids is None:
+        return True
+    return member_row["unit_id"] is not None and int(member_row["unit_id"]) in scope_ids
+
+
+def _point_scope_error(verb: str = "지급·차감") -> ApiError:
+    return ApiError(
+        403,
+        "POINT_SCOPE_MISMATCH",
+        f"소속 부대(본인 부대 및 하위 부대) 인원에게만 포인트를 {verb}할 수 있습니다.",
+    )
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -244,6 +291,7 @@ def permissions(user: dict = Depends(auth.require_user)):
 def my_info(user: dict = Depends(auth.require_user)):
     with db() as conn:
         row = auth.self_member_row(conn, user)
+        point_scope_ids = _point_scope_unit_ids(conn, user)
         payload = None
         if row is not None:
             payload = repo.member_full(conn, row)
@@ -280,7 +328,11 @@ def my_info(user: dict = Depends(auth.require_user)):
                     ).fetchall()
                 ],
             }
-    return {"ok": True, "user": user, "member": row is not None, "self": payload}
+    point_scope = {
+        "all": point_scope_ids is None,
+        "unit_ids": sorted(point_scope_ids) if point_scope_ids is not None else [],
+    }
+    return {"ok": True, "user": user, "member": row is not None, "self": payload, "point_scope": point_scope}
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -315,9 +367,12 @@ def list_members(
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY id"
         rows = conn.execute(sql, tuple(params)).fetchall()
-        with_points = _can(user, "points.view")
+        can_points = _can(user, "points.view")
+        scope_ids = _point_scope_unit_ids(conn, user) if can_points else set()
         items = []
         for r in rows:
+            # 포인트 스코프 밖 인원에게는 포인트 합계를 노출하지 않는다 (소속 본부는 본인 부대 트리만)
+            with_points = can_points and _in_point_scope(scope_ids, r)
             item = repo.member_brief(conn, r, with_points=with_points)
             item["note"] = r["note"]
             item["period_steps_used"] = repo.period_steps_used(conn, r["id"], rules.period_id())
@@ -330,14 +385,18 @@ def member_detail(member_id: int, user: dict = Depends(auth.require_perm("roster
     with db() as conn:
         row = _member_or_404(conn, member_id)
         data = repo.member_full(conn, row)
-        if not _can(user, "points.view"):
+        can_points = _can(user, "points.view")
+        scope_ids = _point_scope_unit_ids(conn, user) if can_points else set()
+        if can_points and _in_point_scope(scope_ids, row):
+            data["points_ledger"] = [
+                _point_dict(p)
+                for p in conn.execute(
+                    "SELECT * FROM points_ledger WHERE member_id=? ORDER BY id DESC LIMIT 10", (member_id,)
+                ).fetchall()
+            ]
+        else:
             data.pop("points", None)
-        data["points_ledger"] = [
-            _point_dict(p)
-            for p in conn.execute(
-                "SELECT * FROM points_ledger WHERE member_id=? ORDER BY id DESC LIMIT 10", (member_id,)
-            ).fetchall()
-        ]
+            data["points_ledger"] = []
         data["promotions"] = [
             _promotion_dict(p)
             for p in conn.execute("SELECT * FROM promotions WHERE member_id=? ORDER BY id DESC LIMIT 20", (member_id,)).fetchall()
@@ -503,14 +562,30 @@ def list_points(
     user: dict = Depends(auth.require_perm("points.view")),
 ):
     with db() as conn:
+        # 소속 본부(company_cmd·battalion_cmd)는 본인 부대 트리 인원 내역만 조회한다 (admin·hr = None 전체)
+        scope_ids = _point_scope_unit_ids(conn, user)
+        if member_id is not None:
+            target = _member_or_404(conn, member_id)
+            if not _in_point_scope(scope_ids, target):
+                raise _point_scope_error("조회")
         sql = (
             "SELECT p.*, m.display_name, m.server_tag FROM points_ledger p "
             "JOIN members m ON m.id = p.member_id"
         )
+        where: list[str] = []
         params: list[Any] = []
         if member_id is not None:
-            sql += " WHERE p.member_id = ?"
+            where.append("p.member_id = ?")
             params.append(member_id)
+        if scope_ids is not None:
+            if not scope_ids:
+                where.append("1 = 0")
+            else:
+                ph = ",".join("?" for _ in sorted(scope_ids))
+                where.append(f"m.unit_id IN ({ph})")
+                params.extend(sorted(scope_ids))
+        if where:
+            sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY p.id DESC LIMIT ?"
         params.append(limit)
         rows = conn.execute(sql, tuple(params)).fetchall()
@@ -521,15 +596,21 @@ def list_points(
             d["member_tag"] = r["server_tag"]
             items.append(d)
         start_iso, end_iso = rules.kst_day_bounds_utc()
-        today_total = int(
-            conn.execute(
-                "SELECT COALESCE(SUM(delta),0) AS s FROM points_ledger WHERE delta>0 AND created_at >= ? AND created_at < ?",
-                (start_iso, end_iso),
-            ).fetchone()["s"]
+        today_sql = (
+            "SELECT COALESCE(SUM(delta),0) AS s FROM points_ledger "
+            "WHERE delta>0 AND created_at >= ? AND created_at < ?"
         )
+        today_params: list[Any] = [start_iso, end_iso]
+        if scope_ids is not None:
+            if not scope_ids:
+                today_sql += " AND 1 = 0"
+            else:
+                ph = ",".join("?" for _ in sorted(scope_ids))
+                today_sql += f" AND member_id IN (SELECT id FROM members WHERE unit_id IN ({ph}))"
+                today_params.extend(sorted(scope_ids))
+        today_total = int(conn.execute(today_sql, tuple(today_params)).fetchone()["s"])
         summary = None
         if member_id is not None:
-            _member_or_404(conn, member_id)
             summary = repo.points_summary(conn, member_id)
     return {
         "ok": True,
@@ -538,6 +619,10 @@ def list_points(
         "summary": summary,
         "daily_limit": rules.DAILY_POINT_LIMIT,
         "granted_today_total": today_total,
+        "scope": {
+            "all": scope_ids is None,
+            "unit_ids": sorted(scope_ids) if scope_ids is not None else [],
+        },
     }
 
 
@@ -569,6 +654,10 @@ def create_point(body: PointBody, request: Request, user: dict = Depends(auth.re
     now = rules.now_utc()
     with db() as conn:
         row = _member_or_404(conn, body.member_id)
+        # 소속 본부(company_cmd·battalion_cmd)는 본인 부대 트리(본인 부대 + 하위 부대) 인원에게만 지급·차감 가능
+        scope_ids = _point_scope_unit_ids(conn, user)
+        if not _in_point_scope(scope_ids, row):
+            raise _point_scope_error("지급·차감")
         cur = conn.execute(
             "INSERT INTO points_ledger(member_id, delta, reason, category, granted_by, created_at) VALUES(?,?,?,?,?,?)",
             (body.member_id, body.delta, reason, category, user["display_name"], rules.iso(now)),
