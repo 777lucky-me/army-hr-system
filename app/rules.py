@@ -488,7 +488,8 @@ def enlistment_approver_rule(
 
 # 티어 서열 — effective_tier 계산용
 TIER_RANK = {"member": 0, "hr": 1, "company_cmd": 2, "battalion_cmd": 3, "admin": 4}
-HQ_AUTO_MIN_TIER = "battalion_cmd"
+# 최고지휘부(hq) 직책 자동 실효 티어 — 군수와 동일하게 총괄(admin) 전체 권한
+HQ_AUTO_MIN_TIER = "admin"
 
 
 def is_hq_position(position_name: str | None = None, position_scope: str | None = None) -> bool:
@@ -511,18 +512,17 @@ def effective_tier(tier: str, position_scope: str | None = None, position_name: 
     · 군수 직책(logistics scope 또는 직책명 '군수')은 users.tier 가 무엇이든 admin 과 동일한
       실효 권한(effective_tier = 'admin', 전체 15개 탭 · 전체 PERMISSION_LABELS)을 부여한다.
       보직이 바뀌면 자동 해제.
-    · 최고지휘부(hq) 직책은 users.tier 가 member / hr / company_cmd 여도 최소 battalion_cmd
-      (notice.write · notice.manage 포함)로 자동 승격된다. 보직이 바뀌면 자동 해제.
+    · 최고지휘부(hq) 직책(참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자)도
+      군수와 동일하게 effective_tier = 'admin' (전체 15개 탭 · 전체 25개 권한)을 부여한다.
+      보직이 바뀌면 자동 해제(DB users.tier 가 admin 이 아닌 한).
     · admin 은 원래 users.tier == 'admin' 일 때도 admin 으로 유지한다.
     """
     if tier == "admin":
         return tier
     if is_logistics_position(position_scope, position_name):
         return "admin"
-    if not is_hq_position(position_name, position_scope):
-        return tier
-    if TIER_RANK.get(tier, 0) < TIER_RANK[HQ_AUTO_MIN_TIER]:
-        return HQ_AUTO_MIN_TIER
+    if is_hq_position(position_name, position_scope):
+        return "admin"
     return tier
 
 

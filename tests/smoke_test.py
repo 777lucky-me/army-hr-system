@@ -2097,15 +2097,16 @@ def main() -> int:
                   any(m["display_name"] == "수권신청" and (m["unit"] or {}).get("slug") == "army_hq" and (m["position"] or {}).get("name") == "국군통수권자" for m in aft["items"]),
                   json.dumps([m for m in aft["items"] if m["display_name"] == "수권신청"][:1], ensure_ascii=False)[:260])
 
-            # ── 최고지휘부(hq) 직책 자동 공지 권한 — users.tier=member여도 국방부 차관이면 공지 작성·게시·삭제 가능 ──
+            # ── 최고지휘부(hq) 직책 = 군수와 동일한 총괄(admin) 실효 권한 · 표시는 실제 직책명 ──
             from app import rules as _hr_rules
             hq_names = ["참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자"]
-            check("rules.effective_tier: 최고지휘부 6종 직책 → member/hr/company_cmd 도 battalion_cmd(공지 권한 포함) · admin은 admin 유지 · 비HQ 직책은 원래 tier",
-                  all(_hr_rules.effective_tier("member", "hq", n) == "battalion_cmd" for n in hq_names)
-                  and all({"notice.write", "notice.manage"} <= set(_hr_rules.permissions_for_effective("member", _hr_rules.effective_tier("member", "hq", n))) for n in hq_names)
-                  and _hr_rules.effective_tier("hr", "hq", "국방부 차관") == "battalion_cmd"
-                  and _hr_rules.effective_tier("company_cmd", "hq", "참모총장") == "battalion_cmd"
-                  and _hr_rules.effective_tier("battalion_cmd", "hq", "국무총리") == "battalion_cmd"
+            check("rules.effective_tier: 최고지휘부 6종 직책 → member/hr/company_cmd/battalion_cmd 도 admin(전체 15탭 · 전체 25권한) · admin은 admin 유지 · 비HQ 직책은 원래 tier",
+                  all(_hr_rules.effective_tier("member", "hq", n) == "admin" for n in hq_names)
+                  and all(set(_hr_rules.permissions_for_effective("member", _hr_rules.effective_tier("member", "hq", n))) == set(_hr_rules.PERMISSION_LABELS.keys()) for n in hq_names)
+                  and len(_hr_rules.tabs_for("member", "admin")) == 15
+                  and _hr_rules.effective_tier("hr", "hq", "국방부 차관") == "admin"
+                  and _hr_rules.effective_tier("company_cmd", "hq", "참모총장") == "admin"
+                  and _hr_rules.effective_tier("battalion_cmd", "hq", "국무총리") == "admin"
                   and _hr_rules.effective_tier("admin", "hq", "국방부 차관") == "admin"
                   and _hr_rules.effective_tier("member", "company", "군사경찰") == "member"
                   and _hr_rules.effective_tier("member", None, None) == "member")
@@ -2122,18 +2123,36 @@ def main() -> int:
             rr = sc_admin.post(base6 + f"/api/hq/enlistments/{e_dep}/approve", json={"note": "국방부 차관 배치"}, timeout=10)
             check("HQ준비: 총괄(admin) 승인(국차관 → 육군본부 · 국방부 차관) → 200", rr.status_code == 200, rr.text[:200])
             me_dep = s_dep.get(base6 + "/auth/me", timeout=10).json()["user"]
-            check("HQ(국방부 차관): users.tier=member 유지 + effective_tier=battalion_cmd · notice.write/notice.manage 자동 부여 · admin 전용 권한은 없음",
-                  me_dep.get("tier") == "member" and me_dep.get("effective_tier") == "battalion_cmd"
-                  and {"notice.write", "notice.manage"} <= set(me_dep["permissions"])
-                  and not ({"role.manage", "audit.view", "users.view", "loginlog.view"} & set(me_dep["permissions"])),
-                  json.dumps({"tier": me_dep.get("tier"), "eff": me_dep.get("effective_tier"), "perms": me_dep.get("permissions")}, ensure_ascii=False)[:300])
-            r = s_dep.patch(base6 + f"/api/hq/members/{m_dep}/assignment", json={"position_id": 5}, timeout=10)
-            check("HQ(국방부 차관): 대대장급 보직 범위 제한 — 군사경찰단장(corps) 부여 시도 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:200])
+            check("HQ(국방부 차관): users.tier=member 유지 + effective_tier=admin · 전체 25개 권한 · effective_tier_label == '국방부 차관'",
+                  me_dep.get("tier") == "member" and me_dep.get("effective_tier") == "admin"
+                  and set(me_dep["permissions"]) == set(_hr_rules.PERMISSION_LABELS.keys())
+                  and me_dep.get("effective_tier_label") == "국방부 차관",
+                  json.dumps({"tier": me_dep.get("tier"), "eff": me_dep.get("effective_tier"),
+                              "label": me_dep.get("effective_tier_label"), "perms": len(me_dep.get("permissions") or [])}, ensure_ascii=False)[:300])
+            r_u = s_dep.get(base6 + "/api/hq/users", timeout=10)
+            r_a = s_dep.get(base6 + "/api/hq/audit_logs", timeout=10)
+            r_l = s_dep.get(base6 + "/api/hq/login_logs", timeout=10)
+            r_m = s_dep.get(base6 + "/api/hq/role_mappings", timeout=10)
+            check("HQ(국방부 차관): 총괄 전용 조회 — 사용자 계정·역할 매핑·감사 로그·접속 기록 → 200",
+                  all(x.status_code == 200 for x in (r_u, r_a, r_l, r_m)),
+                  f"users={r_u.status_code} role_mappings={r_m.status_code} audit={r_a.status_code} loginlogs={r_l.status_code}")
+            r = s_dep.patch(base6 + f"/api/hq/members/{m_1co}/assignment", json={"position_id": 5}, timeout=10)
+            check("HQ(국방부 차관): 총괄과 동일하게 군사경찰단장(corps) 보직 부여 → 200", r.status_code == 200, r.text[:200])
+            sc_admin.patch(base6 + f"/api/hq/members/{m_1co}/assignment", json={"position_id": 9}, timeout=10)  # 원복
             dep_html = s_dep.get(base6 + "/hq", timeout=10).text
-            check("HQ(국방부 차관): /hq 에 공지 관리 탭·패널 렌더 · admin 전용 탭(역할·권한·사용자 계정·감사 로그·접속 기록) 미노출",
-                  all(k in dep_html for k in ['data-tab="notices"', 'id="panel-notices"', '공지 관리'])
-                  and all(k not in dep_html for k in ['data-tab="roles"', 'data-tab="users"', 'data-tab="audit"', 'data-tab="loginlogs"'])
-                  and 'id="noticePublished"' in dep_html)
+            check("HQ(국방부 차관): effective_tier_label == '국방부 차관' (대대장·총관리자 아님) · /hq 상단 칩·AHR_USER 에 '국방부 차관' 렌더",
+                  me_dep.get("effective_tier_label") == "국방부 차관"
+                  and 'class="tier-chip tier-admin">국방부 차관</span>' in dep_html
+                  and 'effective_tier_label: "국방부 차관"' in dep_html
+                  and 'tier-admin">총관리자</span>' not in dep_html
+                  and 'tier-battalion_cmd">대대장</span>' not in dep_html,
+                  json.dumps({"label": me_dep.get("effective_tier_label"), "eff": me_dep.get("effective_tier")}, ensure_ascii=False))
+            check("HQ(국방부 차관): /hq 전체 15개 탭 노출(개요~역할·권한·사용자 계정·감사 로그·접속 기록) · 공지 관리 패널 렌더",
+                  dep_html.count('data-tab="') == 15
+                  and all(k in dep_html for k in ['data-tab="overview"', 'data-tab="notices"', 'id="panel-notices"', '공지 관리',
+                                                   'data-tab="roles"', 'data-tab="users"', 'data-tab="audit"', 'data-tab="loginlogs"'])
+                  and 'id="noticePublished"' in dep_html,
+                  f"tabs={dep_html.count('data-tab=')}")
             r = s_dep.post(base6 + "/api/hq/notices", json={"title": "국방부 차관 공지", "body": "최고지휘부 직책 자동 공지 권한 검증", "category": "육군 본부", "published": True}, timeout=10)
             d_dep = r.json() if r.status_code == 200 else {}
             dep_notice_id = (d_dep.get("notice") or {}).get("id")
@@ -2151,15 +2170,32 @@ def main() -> int:
             if dep_draft_id:
                 rd = s_dep.delete(base6 + f"/api/hq/notices/{dep_draft_id}", timeout=10)
                 check("HQ(국방부 차관): 공지 삭제 → 200", rd.status_code == 200)
+            # 전입 승인 — 군사경찰단 1중대(중대장 권한 구역) · 육군본부 국군통수권자(총괄 구역) 모두 200
+            _, _, e_dep_app1, _ = sc_register("hqapp1", "차관승인일", 10, 20)   # 군사경찰단 1중대 · 군사경찰
+            _, _, e_dep_app2, _ = sc_register("hqapp2", "차관승인이", 2, 31)    # 육군본부 · 국군통수권자
+            dep_enl = s_dep.get(base6 + "/api/hq/enlistments", timeout=10).json()
+            dep_rows = {x["id"]: x for x in dep_enl["items"]}
+            check("HQ(국방부 차관): 전입 심사 목록 200 · 중대 신청·육군본부 신청 모두 can_review=true",
+                  dep_enl.get("ok") is True and dep_rows[e_dep_app1]["can_review"] is True and dep_rows[e_dep_app2]["can_review"] is True,
+                  json.dumps({str(e_dep_app1): dep_rows[e_dep_app1]["can_review"], str(e_dep_app2): dep_rows[e_dep_app2]["can_review"]}, ensure_ascii=False))
+            r1 = s_dep.post(base6 + f"/api/hq/enlistments/{e_dep_app1}/approve", json={"note": "차관 승인"}, timeout=10)
+            r2 = s_dep.post(base6 + f"/api/hq/enlistments/{e_dep_app2}/approve", json={"note": "차관 승인"}, timeout=10)
+            check("HQ(국방부 차관): 전입 승인(군사경찰단 1중대 · 육군본부 국군통수권자) → 200",
+                  r1.status_code == 200 and r2.status_code == 200,
+                  f"1co={r1.status_code} {r1.text[:120]} / hq={r2.status_code} {r2.text[:120]}")
             rr = sc_admin.patch(base6 + f"/api/hq/members/{m_dep}/assignment", json={"position_id": 32}, timeout=10)
             me_dep2 = s_dep.get(base6 + "/auth/me", timeout=10).json()["user"]
             dep_html2 = s_dep.get(base6 + "/hq", timeout=10).text
-            check("HQ(국방부 차관): 보직을 무직책으로 변경하면 권한 자동 해제 (effective_tier=member · notice.write 없음 · 공지 탭 미노출)",
+            check("HQ(국방부 차관): 보직을 무직책으로 변경하면 권한 자동 해제 (effective_tier=member · 전체 권한 소멸 · admin 탭 미노출 · 표시는 '단원')",
                   rr.status_code == 200 and me_dep2.get("effective_tier") == "member"
-                  and "notice.write" not in me_dep2["permissions"] and 'data-tab="notices"' not in dep_html2,
-                  json.dumps({"eff": me_dep2.get("effective_tier"), "perms": me_dep2.get("permissions")}, ensure_ascii=False)[:200])
+                  and "notice.write" not in me_dep2["permissions"] and "users.view" not in me_dep2["permissions"]
+                  and me_dep2.get("effective_tier_label") == "단원"
+                  and 'data-tab="notices"' not in dep_html2 and 'data-tab="users"' not in dep_html2 and 'data-tab="roles"' not in dep_html2,
+                  json.dumps({"eff": me_dep2.get("effective_tier"), "label": me_dep2.get("effective_tier_label"), "perms": len(me_dep2.get("permissions") or [])}, ensure_ascii=False)[:200])
             r = s_dep.post(base6 + "/api/hq/notices", json={"title": "해제 후 공지", "body": "권한 없음 검증", "category": "육군 본부"}, timeout=10)
             check("HQ(국방부 차관): 보직 변경 후 공지 작성 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:160])
+            r = s_dep.get(base6 + "/api/hq/users", timeout=10)
+            check("HQ(국방부 차관): 보직 변경 후 사용자 계정 조회 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:160])
 
             # ── 군수 직책 = 총괄(admin) 동일 실효 권한 ──────────────────────────────
             print("  -- 군수 직책 총괄(admin) 권한")
@@ -2187,6 +2223,11 @@ def main() -> int:
             check("군수준비: 총괄(admin) 승인(군수부대 본부 · 군수) → 200", rr.status_code == 200, rr.text[:200])
             me_logi = s_logi.get(base6 + "/auth/me", timeout=10).json()["user"]
             logi_html = s_logi.get(base6 + "/hq", timeout=10).text
+            check("군수(users.tier=member): effective_tier_label == '총괄(군수)' · /hq 상단 칩에 '총괄(군수)' 렌더",
+                  me_logi.get("effective_tier_label") == "총괄(군수)"
+                  and 'class="tier-chip tier-admin">총괄(군수)</span>' in logi_html
+                  and 'effective_tier_label: "총괄(군수)"' in logi_html,
+                  json.dumps({"label": me_logi.get("effective_tier_label")}, ensure_ascii=False))
             check("군수(users.tier=member): effective_tier=admin · 전체 15개 탭 노출(개요~접속 기록) · 전체 권한 보유",
                   me_logi.get("tier") == "member" and me_logi.get("effective_tier") == "admin"
                   and set(me_logi["permissions"]) == set(_hr_rules.PERMISSION_LABELS.keys())

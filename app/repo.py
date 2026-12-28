@@ -518,6 +518,15 @@ def serialize_user(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> 
             position_scope = mrow["position_scope"]
     effective_tier = rules.effective_tier(tier, position_scope, position_name)
     effective_tier_label = rules.TIER_LABELS.get(effective_tier, effective_tier)
+    # 보직 기반 실효 표시명 — 계정 티어가 아닌 직책으로 승격된 경우 실제 직책명을 노출한다.
+    #   · 최고지휘부(hq) 직책 → effective_tier(admin) 대신 직책명(예: 국방부 차관)
+    #   · 군수 직책 → effective_tier(admin) 대신 '총괄(군수)'
+    #   · 실제 계정 티어 admin(玄雪)은 기존처럼 '총관리자' 유지
+    if tier != "admin":
+        if rules.is_logistics_position(position_scope, position_name):
+            effective_tier_label = "총괄(군수)"
+        elif rules.is_hq_position(position_name, position_scope):
+            effective_tier_label = position_name or effective_tier_label
     return {
         "id": row["id"],
         "discord_id": discord_id,
