@@ -417,8 +417,8 @@ def main() -> int:
         st = ov["stats"]
         check("overview: 초기 구성원 = 시드 1명뿐 (전원 재적)", st["members"] == 1 and st["members_active"] == 1, str(st))
         check("overview: 공식 계급 19단계 · 6개 계급군", st["ranks_total"] == 19 and st["rank_groups"] == 6, str(st))
-        check("overview: 공식 보직 29종(소대 단계 제외) · 충원 1 · 공석 28 · 충원율 3.4%",
-              (st["positions_total"], st["positions_filled"], st["positions_vacant"], st["position_fill_rate"]) == (29, 1, 28, 3.4), str(st))
+        check("overview: 공식 보직 30종(소대 단계 제외) · 충원 1 · 공석 29 · 충원율 3.3%",
+              (st["positions_total"], st["positions_filled"], st["positions_vacant"], st["position_fill_rate"]) == (30, 1, 29, 3.3), str(st))
         check("overview: 편제 24개 부대 (대대 5 · 중대 10 · 특수임무대 1 · 참모부 1 · 소대 0)",
               st["units"] == 24 and st["kind_counts"] == {"battalion": 5, "company": 10, "detachment": 1, "staff": 1}, str(st.get("kind_counts")))
         check("overview: 지휘부 보직 6 (충원 1 = 군사경찰단장)", (st["command_positions"], st["command_filled"]) == (6, 1), str(st))
@@ -434,7 +434,7 @@ def main() -> int:
         meta = anon.get(base + "/api/public/meta", timeout=10).json()
         check("meta: 5단계 티어 · 권한 매트릭스 25종", len(meta["tiers"]) == 5 and len(meta["permission_matrix"]) == 25, f'{len(meta["tiers"])}/{len(meta["permission_matrix"])}')
         check("meta: 티어 라벨 = 단원·인사과·중대장·대대장·총관리자", [t["label"] for t in meta["tiers"]] == ["단원", "인사과", "중대장", "대대장", "총관리자"])
-        check("meta: 보직 29 · 부대 25(root 포함) · 소대 없음", len(meta["positions"]) == 29 and len(meta["units"]) == 25
+        check("meta: 보직 30 · 부대 25(root 포함) · 소대 없음", len(meta["positions"]) == 30 and len(meta["units"]) == 25
               and all(u["kind"] != "platoon" for u in meta["units"]))
         check("meta: 최상위 보직군(사단·군사경찰단) = 제3보병사단 · 군사경찰단 (parent=루트)",
               [u["name"] for u in meta["units"] if u["parent_id"] == 1 and u["kind"] in ("division", "corps")] == ["제3보병사단", "군사경찰단"])
@@ -454,17 +454,22 @@ def main() -> int:
         need_pos = {"사단장", "부사단장", "참모장", "주임원사", "군사경찰단장", "부단장", "대대장", "부대대장", "대대 주임원사",
                     "중대장", "부중대장", "행보관", "인사과장", "인사담당관", "교관", "수사관",
                     "작전장교", "특수임무대장", "특수임무요원", "군사경찰", "일반병",
-                    "군수", "참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자", "무직책"}
-        check("positions: 공식 보직 21종 + 직책 8종 = 29종 모두 포함", positions["total"] == 29 and need_pos <= set(pos_names), f"missing={need_pos - set(pos_names)}")
+                    "군수", "육군 주임원사", "참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자", "무직책"}
+        check("positions: 공식 보직 21종 + 직책 9종 = 30종 모두 포함", positions["total"] == 30 and need_pos <= set(pos_names), f"missing={need_pos - set(pos_names)}")
         check("positions: 소대장·부소대장·분대장 등 소대급 보직 제외", not ({"소대장", "부소대장", "분대장"} & set(pos_names)) and not any(p["scope"] == "platoon" for p in positions["items"]))
-        check("positions: 무직책 scope=any (전 부대 공통) · 군수 scope=logistics · 최고지휘 6종 scope=hq",
+        check("positions: 무직책 scope=any (전 부대 공통) · 군수 scope=logistics · 최고지휘 6종+육군 주임원사 scope=hq",
               [p["scope"] for p in positions["items"] if p["name"] == "무직책"] == ["any"]
               and [p["scope"] for p in positions["items"] if p["name"] == "군수"] == ["logistics"]
-              and all(p["scope"] == "hq" for p in positions["items"] if p["name"] in ("참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자")))
+              and all(p["scope"] == "hq" for p in positions["items"] if p["name"] in ("참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자", "육군 주임원사")))
+        _p33 = [p for p in positions["items"] if p["name"] == "육군 주임원사"]
+        check("positions: 육군 주임원사(id=33 · scope=hq · 원사) 신규 추가 · 메타 positions에 포함돼 육군본부 선택 시 드롭다운 노출",
+              len(_p33) == 1 and _p33[0]["id"] == 33 and _p33[0]["scope"] == "hq" and _p33[0]["rank_hint"] == "원사"
+              and any(p["id"] == 33 and p["scope"] == "hq" for p in meta["positions"]),
+              json.dumps(_p33, ensure_ascii=False)[:260])
         check("positions: 최고지휘부 6종 공식 표기(참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자) · 구 짧은 표기 없음",
               not ({"총장", "차관", "장관", "총리", "국통"} & set(pos_names))
               and all(n in pos_names for n in ("참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자")))
-        check("positions: 충원 1 · 공석 28", (positions["summary"]["filled"], positions["summary"]["vacant"]) == (1, 28), str(positions["summary"]))
+        check("positions: 충원 1 · 공석 29", (positions["summary"]["filled"], positions["summary"]["vacant"]) == (1, 29), str(positions["summary"]))
         p_mp = [p for p in positions["items"] if p["name"] == "군사경찰단장"][0]
         check("positions: 군사경찰단장 보유자 玄雪 (중령)", p_mp["filled"] and p_mp["holders"][0]["display_name"] == "玄雪 (j.fxz)" and p_mp["holders"][0]["rank"] == "중령", json.dumps(p_mp, ensure_ascii=False)[:300])
         check("positions: 사단장 공석", not [p for p in positions["items"] if p["name"] == "사단장"][0]["filled"])
@@ -494,8 +499,8 @@ def main() -> int:
         cp = org["org"]["command_positions"]
         cmdr = [p for p in cp if p["position_id"] == 5][0]
         check("org: 군사경찰단장 보유자 玄雪", cmdr["filled"] and cmdr["holders"][0]["display_name"] == "玄雪 (j.fxz)", json.dumps(cmdr, ensure_ascii=False))
-        check("org: 부단장 공석 · 보직 29종 반환 · 조직도에 소대 없음",
-              not [p for p in cp if p["position_id"] == 6][0]["filled"] and len(org["positions"]) == 29
+        check("org: 부단장 공석 · 보직 30종 반환 · 조직도에 소대 없음",
+              not [p for p in cp if p["position_id"] == 6][0]["filled"] and len(org["positions"]) == 30
               and "소대" not in json.dumps(org["org"]["root"], ensure_ascii=False))
 
         news = anon.get(base + "/api/public/news", timeout=10).json()
@@ -788,6 +793,15 @@ def main() -> int:
         if d4.get("id"):
             rr = ad.post(base + f"/api/hq/enlistments/{d4['id']}/reject", json={"note": "계층 검증 후 반려"}, timeout=10)
             check("계층형: 육군본부 국군통수권자 신청 반려 → 200", rr.status_code == 200)
+        r = ad.post(base + "/api/hq/enlistments", json={"applicant_name": "육주임검증", "desired_unit_id": 2, "desired_position_id": 33}, timeout=10)
+        d4b = r.json().get("enlistment") or {}
+        check("계층형: 육군본부 → 육군 주임원사(hq) 배치 보직 → 200 · 승인권자 라벨 '총괄(육군본부)' · admin_only",
+              r.status_code == 200 and d4b.get("desired_top_unit_name") == "육군본부" and d4b.get("desired_unit_path") == "육군본부"
+              and d4b.get("desired_position_name") == "육군 주임원사" and d4b.get("desired_battalion") is None
+              and d4b.get("approver_label") == "총괄(육군본부)" and d4b.get("approver_admin_only") is True, r.text[:300])
+        if d4b.get("id"):
+            rr = ad.post(base + f"/api/hq/enlistments/{d4b['id']}/reject", json={"note": "계층 검증 후 반려"}, timeout=10)
+            check("계층형: 육군본부 육군 주임원사 신청 반려 → 200", rr.status_code == 200)
         r = ad.post(base + "/api/hq/enlistments", json={"applicant_name": "군수검증", "desired_unit_id": 30, "desired_position_id": 25, "battalion": "군수부대 본부"}, timeout=10)
         d5 = r.json().get("enlistment") or {}
         check("계층형: 군수부대 → 군수부대 본부 → 군수(logistics) 배치 보직 → 200",
@@ -1315,8 +1329,8 @@ def main() -> int:
               (st["members_total"], st["members_pending"], st["members_active"], st["members_vacation"], st["members_transferred"], st["members_banned"]) == (6, 1, 3, 1, 1, 0), json.dumps(st))
         check("summary: 대기 전입 0 · 대기 진급 0 · 대기 휴가 0 · 대기 상벌 0 · 유효 제명 0",
               (st["pending_enlistments"], st["pending_promotions"], st["pending_leaves"], st["pending_recommendations"], st["active_bans"]) == (0, 0, 0, 0, 0), json.dumps(st))
-        check("summary: 오늘 지급 포인트 750P · 보직 충원 5/29 (군사경찰단장·대대장·인사과장·중대장·군사경찰)",
-              st["points_granted_today"] == 750 and st["positions_filled"] == 5 and st["positions_total"] == 29, json.dumps(st))
+        check("summary: 오늘 지급 포인트 750P · 보직 충원 5/30 (군사경찰단장·대대장·인사과장·중대장·군사경찰)",
+              st["points_granted_today"] == 750 and st["positions_filled"] == 5 and st["positions_total"] == 30, json.dumps(st))
         check("summary: 최근 감사 로그 포함", len(sm["recent_audit"]) > 0)
 
         sc = ad.get(base + "/api/hq/settlement/current", timeout=10).json()
@@ -1453,8 +1467,8 @@ def main() -> int:
         check("ROKF 로고: 로그인 카드(.lg-logo) · 회원가입 Discord 카드(.reg-brand__logo)에 부대 로고 배지",
               'class="lg-logo"' in lg_ro and '/static/img/rokf-logo.jpg' in lg_ro
               and 'class="reg-brand__logo"' in rg_ro and '/static/img/rokf-logo.jpg' in rg_ro)
-        check("공개 홈: 보직 29종 안내 · 제3보병사단/군사경찰단 분리 표기 · 구 브랜드 잔존 없음",
-              "29종" in base_html and "제3보병사단" in base_html and "군사경찰단" in base_html and "제3보병사단 군사경찰단" not in base_html and "국제평화지원단" not in base_html)
+        check("공개 홈: 보직 30종 안내 · 제3보병사단/군사경찰단 분리 표기 · 구 브랜드 잔존 없음",
+              "30종" in base_html and "제3보병사단" in base_html and "군사경찰단" in base_html and "제3보병사단 군사경찰단" not in base_html and "국제평화지원단" not in base_html)
 
         for path in ["/", "/news", "/news/1", "/guide", "/org", "/units/mp", "/units/3div", "/lookup", "/login", "/register", "/terms", "/terms?tab=privacy"]:
             page = anon.get(base + path, timeout=10).text
@@ -1603,6 +1617,8 @@ def main() -> int:
             (12, "소대장", "지휘", "platoon", "소위 ~ 중위", 12, ""), (13, "분대장", "지휘", "platoon", "병장 ~ 중사", 13, ""),
             (23, "부소대장", "지휘", "platoon", "하사 ~ 소위", 23, ""),
         ])
+        # 기존 라이브 DB에 육군 주임원사(id=33)가 없는 상태를 모사 → 재기동 시 멱등 추가 검증
+        cl.execute("DELETE FROM positions WHERE id=33")
         cl.execute("UPDATE positions SET scope='platoon' WHERE id IN (20,21)")
         cl.execute("INSERT INTO members(id,display_name,discord_id,status,rank,position_id,unit_id,created_at) VALUES(2,'레거시소대원','local:legacy','active','이병',13,11,'2026-12-01T00:00:00+00:00')")
         cl.execute("INSERT INTO enlistments(id,applicant_discord_id,applicant_name,desired_unit_id,desired_position_id,desired_rank,status,created_at) VALUES(50,'local:legacy2','레거시신청',12,23,'이병','pending','2026-12-01T00:00:00+00:00')")
@@ -1621,10 +1637,16 @@ def main() -> int:
         enl50 = cl.execute("SELECT * FROM enlistments WHERE id=50").fetchone()
         m1_leg = cl.execute("SELECT * FROM members WHERE id=1").fetchone()
         p20_scope = cl.execute("SELECT scope FROM positions WHERE id=20").fetchone()["scope"]
+        p33 = cl.execute("SELECT id, name, scope, sort_order FROM positions WHERE name='육군 주임원사'").fetchall()
+        p33_cnt = cl.execute("SELECT COUNT(*) c FROM positions WHERE id=33").fetchone()["c"]
+        p32 = cl.execute("SELECT sort_order FROM positions WHERE id=32").fetchone()["sort_order"]
         new3 = cl.execute("SELECT COUNT(*) c FROM units WHERE slug IN ('3div_1bn','3div_1bn_1co','3div_2bn_4co')").fetchone()["c"]
         cl.close()
         check("마이그레이션: 군사경찰단(id=5) '군사경찰단' · parent=대한민국 육군(1) · 독립 분리", u5["name"] == "군사경찰단" and u5["parent_id"] == 1)
-        check("마이그레이션: 소대 부대 8개·소대 보직 3개 제거 · 보직 29종 · 군사경찰 scope=company", pl_cnt == 0 and pos_pl == 0 and pos_cnt == 29 and p20_scope == "company")
+        check("마이그레이션: 소대 부대 8개·소대 보직 3개 제거 · 보직 30종 · 군사경찰 scope=company", pl_cnt == 0 and pos_pl == 0 and pos_cnt == 30 and p20_scope == "company")
+        check("마이그레이션(멱등): 기존 DB에 없던 육군 주임원사(id=33 · scope=hq · sort_order 29) 자동 추가 · 무직책(32) 정렬 30 · 중복 없음",
+              len(p33) == 1 and p33_cnt == 1 and p33[0]["id"] == 33 and p33[0]["scope"] == "hq" and p33[0]["sort_order"] == 29 and p32 == 30,
+              json.dumps([dict(r) for r in p33], ensure_ascii=False) + f" p32={p32}")
         check("마이그레이션: 제3보병사단 신규 대대·중대 편제 추가", new3 == 3)
         check("마이그레이션: 소대 소속 인원(2)·신청(50) → 상위 중대·기본 보직(일반병)으로 안전 흡수",
               mem2["unit_id"] == 10 and mem2["position_id"] == 21 and enl50["desired_unit_id"] == 10 and enl50["desired_position_id"] == 21,
@@ -2350,6 +2372,101 @@ def main() -> int:
             check("군수: 무직책 변경 후 공지 작성 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:160])
             r = s_logi.post(base6 + f"/api/hq/enlistments/{e_logi_keep}/approve", json={}, timeout=10)
             check("군수: 무직책 변경 후 전입 승인 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:160])
+
+            # ── 육군 주임원사(육군본부 · scope hq) = 군수·최고지휘부와 동일한 총괄(admin) 실효 권한 ─────────
+            print("  -- 육군 주임원사(육군본부) 총괄(admin) 권한")
+            check("rules: 육군 주임원사 → POSITION_MIN_TIER admin · is_hq_position(scope hq) True · effective_tier(member/hr/battalion_cmd) admin",
+                  _hr_rules.POSITION_MIN_TIER.get("육군 주임원사") == "admin"
+                  and _hr_rules.is_hq_position("육군 주임원사", None) is True
+                  and _hr_rules.is_hq_position("육군 주임원사", "hq") is True
+                  and _hr_rules.effective_tier("member", "hq", "육군 주임원사") == "admin"
+                  and _hr_rules.effective_tier("hr", "hq", "육군 주임원사") == "admin"
+                  and _hr_rules.effective_tier("battalion_cmd", "hq", "육군 주임원사") == "admin",
+                  f"min_tier={_hr_rules.POSITION_MIN_TIER.get('육군 주임원사')} eff={_hr_rules.effective_tier('member', 'hq', '육군 주임원사')}")
+            _army_rule = _hr_rules.enlistment_approver_rule("headquarters", "headquarters", "hq", "육군 주임원사")
+            check("rules.enlistment_approver_rule: 육군 주임원사 → scope admin · 라벨 '총괄(육군본부)' · admin_only",
+                  _army_rule["scope"] == "admin" and _army_rule["label"] == "총괄(육군본부)" and _army_rule["admin_only"] is True,
+                  json.dumps(_army_rule, ensure_ascii=False))
+
+            s_army, m_army, e_army, st_army = sc_register("armycs", "육주임", 2, 33)  # 육군본부 · 육군 주임원사
+            check("육군 주임원사 준비: 가입(육군본부 · 육군 주임원사, users.tier=member) → 200",
+                  st_army == 200 and m_army and e_army
+                  and (s_army.get(base6 + "/auth/me", timeout=10).json().get("user") or {}).get("tier") == "member",
+                  f"status={st_army}")
+            _, _, e_army_app, _ = sc_register("armyapp", "주임신청", 2, 33)      # 육군본부 · 육군 주임원사 (총괄 전용)
+            _, _, e_army_co, _ = sc_register("armyco", "육주중대", 10, 20)       # 군사경찰단 1중대 · 군사경찰
+            _, _, e_army_lg, _ = sc_register("armylg", "육주군수", 32, 21)       # 군수부대 1중대 · 일반병
+            check("육군 주임원사 준비: 대기 전입 신청 3건(육군 주임원사 · 1중대 · 군수부대) → 200",
+                  all(x for x in (e_army_app, e_army_co, e_army_lg)),
+                  str((e_army_app, e_army_co, e_army_lg)))
+            _army_enl = sc_admin.get(base6 + "/api/hq/enlistments", timeout=10).json()
+            _army_rows = {x["id"]: x for x in _army_enl["items"]}
+            check("매트릭스 라벨: 육군 주임원사 신청 = '총괄(육군본부)' · approver_scope=admin · approver_admin_only=True",
+                  _army_rows[e_army_app]["approver_label"] == "총괄(육군본부)"
+                  and _army_rows[e_army_app]["approver_scope"] == "admin"
+                  and _army_rows[e_army_app]["approver_admin_only"] is True,
+                  json.dumps({k: _army_rows[e_army_app].get(k) for k in ("approver_label", "approver_scope", "approver_admin_only")}, ensure_ascii=False))
+            # 일반 중대장·대대장은 육군 주임원사 전입 승인 불가 → 403, 총괄만 200
+            sc_deny("육군 주임원사(육군본부) 신청을 1대대장(battalion_cmd)이 승인 → 403 (총괄(육군본부))", s_1bn, e_army_app, "총괄(육군본부)")
+            sc_deny("육군 주임원사 신청을 1중대장(company_cmd)이 승인 → 403 (총괄(육군본부))", s_1co, e_army_app, "총괄(육군본부)")
+            rr = sc_admin.post(base6 + f"/api/hq/enlistments/{e_army}/approve", json={"note": "육군 주임원사 배치"}, timeout=10)
+            check("육군 주임원사 준비: 총괄(admin) 승인(육군본부 · 육군 주임원사) → 200", rr.status_code == 200, rr.text[:200])
+            me_army = s_army.get(base6 + "/auth/me", timeout=10).json()["user"]
+            army_html = s_army.get(base6 + "/hq", timeout=10).text
+            check("육군 주임원사(users.tier=member): effective_tier=admin · effective_tier_label='육군 주임원사' · 전체 25개 권한",
+                  me_army.get("tier") == "member" and me_army.get("effective_tier") == "admin"
+                  and me_army.get("effective_tier_label") == "육군 주임원사"
+                  and set(me_army["permissions"]) == set(_hr_rules.PERMISSION_LABELS.keys()),
+                  json.dumps({"tier": me_army.get("tier"), "eff": me_army.get("effective_tier"),
+                              "label": me_army.get("effective_tier_label"), "perms": len(me_army.get("permissions") or [])}, ensure_ascii=False)[:300])
+            check("육군 주임원사: /hq 상단 칩 '육군 주임원사'(tier-admin) · AHR_USER effective_tier_label · '단원'/'대대장' 표시 아님 · 전체 15개 탭 노출",
+                  'class="tier-chip tier-admin">육군 주임원사</span>' in army_html
+                  and 'effective_tier_label: "육군 주임원사"' in army_html
+                  and 'tier-admin">총관리자</span>' not in army_html and 'tier-battalion_cmd">대대장</span>' not in army_html
+                  and army_html.count('data-tab="') == 15
+                  and all(k in army_html for k in ['data-tab="overview"', 'id="panel-overview"', 'data-tab="enlistments"',
+                                                   'data-tab="notices"', 'data-tab="roles"', 'data-tab="users"',
+                                                   'data-tab="audit"', 'data-tab="loginlogs"']),
+                  json.dumps({"label": me_army.get("effective_tier_label"), "tabs": army_html.count('data-tab="')}, ensure_ascii=False))
+            r_u = s_army.get(base6 + "/api/hq/users", timeout=10)
+            r_a = s_army.get(base6 + "/api/hq/audit_logs", timeout=10)
+            r_l = s_army.get(base6 + "/api/hq/login_logs", timeout=10)
+            r_m = s_army.get(base6 + "/api/hq/role_mappings", timeout=10)
+            check("육군 주임원사: 총괄 전용 조회 — 사용자 계정·역할 매핑·감사 로그·접속 기록 → 200",
+                  all(x.status_code == 200 for x in (r_u, r_a, r_l, r_m)),
+                  f"users={r_u.status_code} role_mappings={r_m.status_code} audit={r_a.status_code} loginlogs={r_l.status_code}")
+            r = s_army.patch(base6 + f"/api/hq/members/{m_1co}/assignment", json={"position_id": 5}, timeout=10)
+            check("육군 주임원사: 총괄과 동일하게 군사경찰단장(corps) 보직 부여 → 200", r.status_code == 200, r.text[:200])
+            sc_admin.patch(base6 + f"/api/hq/members/{m_1co}/assignment", json={"position_id": 9}, timeout=10)  # 원복
+            r_n = s_army.post(base6 + "/api/hq/notices", json={"title": "육군 주임원사 공지", "body": "육군본부 주임원사 총괄 권한 검증", "category": "육군 본부", "published": True}, timeout=10)
+            d_n = r_n.json() if r_n.status_code == 200 else {}
+            army_notice_id = (d_n.get("notice") or {}).get("id")
+            check("육군 주임원사: 공지 작성 + 즉시 게시(published=true) → 200",
+                  r_n.status_code == 200 and (d_n.get("notice") or {}).get("published") is True and army_notice_id,
+                  r_n.text[:240])
+            r_d = s_army.post(base6 + "/api/hq/notices", json={"title": "육군 주임원사 초안", "body": "게시 흐름 검증", "category": "육군 본부"}, timeout=10)
+            army_draft_id = ((r_d.json() if r_d.status_code == 200 else {}).get("notice") or {}).get("id")
+            r_p = s_army.patch(base6 + f"/api/hq/notices/{army_draft_id}", json={"published": True}, timeout=10) if army_draft_id else None
+            check("육군 주임원사: 공지 초안 작성 → 게시(PATCH published=true) → 200",
+                  r_d.status_code == 200 and r_p is not None and r_p.status_code == 200 and r_p.json()["notice"]["published"] is True,
+                  r_d.text[:160] + " / " + (r_p.text[:160] if r_p is not None else "no draft"))
+            if army_draft_id:
+                r_del = s_army.delete(base6 + f"/api/hq/notices/{army_draft_id}", timeout=10)
+                check("육군 주임원사: 공지 삭제 → 200", r_del.status_code == 200, r_del.text[:160])
+            r1 = s_army.post(base6 + f"/api/hq/enlistments/{e_army_co}/approve", json={"note": "주임원사 승인"}, timeout=10)
+            r2 = s_army.post(base6 + f"/api/hq/enlistments/{e_army_lg}/approve", json={"note": "주임원사 승인"}, timeout=10)
+            r3 = s_army.post(base6 + f"/api/hq/enlistments/{e_army_app}/approve", json={"note": "주임원사 승인"}, timeout=10)
+            check("육군 주임원사: 타 부대 전입 승인(군사경찰단 1중대 · 군수부대 1중대 · 육군본부 육군 주임원사) → 200",
+                  all(x.status_code == 200 and (x.json().get("enlistment") or {}).get("status") == "approved" for x in (r1, r2, r3)),
+                  f"co={r1.status_code} {r1.text[:100]} / lg={r2.status_code} {r2.text[:100]} / app={r3.status_code} {r3.text[:100]}")
+            rr = sc_admin.patch(base6 + f"/api/hq/members/{m_army}/assignment", json={"position_id": 32}, timeout=10)
+            me_army2 = s_army.get(base6 + "/auth/me", timeout=10).json()["user"]
+            check("육군 주임원사: 보직을 무직책으로 변경하면 자동 해제 (effective_tier=member · label='단원' · 전체 권한 소멸)",
+                  rr.status_code == 200 and me_army2.get("tier") == "member" and me_army2.get("effective_tier") == "member"
+                  and me_army2.get("effective_tier_label") == "단원"
+                  and set(me_army2["permissions"]) == set(_hr_rules.permissions_for("member")),
+                  json.dumps({"eff": me_army2.get("effective_tier"), "label": me_army2.get("effective_tier_label"),
+                              "perms": len(me_army2.get("permissions") or [])}, ensure_ascii=False)[:300])
         finally:
             try:
                 p6.send_signal(signal.SIGTERM); p6.wait(timeout=8)
@@ -2359,11 +2476,11 @@ def main() -> int:
             lf6.close()
 
         # ══════════════════════════════════════════════════════════
-        print("\n[10-C] 전 직책(29종) 실효 권한 매핑 — member + 대대장·중대장·인사과장 자동 승격 · 공지/전입 전수 점검")
+        print("\n[10-C] 전 직책(30종) 실효 권한 매핑 — member + 대대장·중대장·인사과장 자동 승격 · 공지/전입 전수 점검")
         from app import rules as _pt_rules, seed_data as _pt_seed
         _pos_names = {p[1] for p in _pt_seed.POSITIONS}
-        check("전 직책 매핑: POSITION_MIN_TIER 가 29종 보직명을 빠짐없이 매핑",
-              len(_pos_names) == 29 and _pos_names <= set(_pt_rules.POSITION_MIN_TIER),
+        check("전 직책 매핑: POSITION_MIN_TIER 가 30종 보직명을 빠짐없이 매핑",
+              len(_pos_names) == 30 and _pos_names <= set(_pt_rules.POSITION_MIN_TIER),
               f"missing={sorted(_pos_names - set(_pt_rules.POSITION_MIN_TIER))}")
         _bn_pos = ["사단장", "부사단장", "참모장", "주임원사", "군사경찰단장", "부단장", "특수임무대장", "대대장", "부대대장", "대대 주임원사"]
         _co_pos = ["중대장", "부중대장", "행보관"]
@@ -2375,6 +2492,8 @@ def main() -> int:
               and all(_pt_rules.effective_tier("member", "staff", n) == "hr" for n in _hr_pos)
               and all(_pt_rules.effective_tier("member", "battalion", n) == "member" for n in _mem_pos)
               and all(_pt_rules.effective_tier("member", "hq", n) == "admin" for n in ["참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자"])
+              and _pt_rules.effective_tier("member", "hq", "육군 주임원사") == "admin"
+              and _pt_rules.POSITION_MIN_TIER.get("육군 주임원사") == "admin"
               and _pt_rules.effective_tier("member", "logistics", "군수") == "admin")
         check("rules.effective_tier: max(DB tier, 보직 최소 티어) — DB tier 가 더 높으면 유지 · admin 항상 admin · 무직책 변경 시 member 복귀",
               _pt_rules.effective_tier("battalion_cmd", "company", "중대장") == "battalion_cmd"

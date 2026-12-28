@@ -535,7 +535,7 @@
       return null;
     }
     // 서버 seed_data.allowed_position_scopes 와 동일 규칙:
-    // any(무직책) 전 부대 · logistics(군수) 군수부대·사단·군사경찰단 산하 모든 부대 · hq(최고지휘) 육군본부·군수부대
+    // any(무직책) 전 부대 · logistics(군수) 군수부대·사단·군사경찰단 산하 모든 부대 · hq(육군 주임원사·최고지휘) 육군본부·군수부대
     function scopesOf(u) {
       if (!u) return [];
       var out = ["any"];
@@ -696,7 +696,7 @@
     var posScope = pos ? pos.scope : null;
     var posName = pos ? pos.name : null;
     if ((top && top.kind === "logistics") || posScope === "logistics" || posName === "군수") return "총괄(군수)";
-    var HQ_POS = ["참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자"];
+    var HQ_POS = ["육군 주임원사", "참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자"];
     if ((top && top.kind === "headquarters") || posScope === "hq" || HQ_POS.indexOf(posName) >= 0) return "총괄(육군본부)";
     var chain = [];
     var cur = deepest, guard = 0;

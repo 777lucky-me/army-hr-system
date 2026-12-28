@@ -822,7 +822,7 @@ def reject_promotion(promo_id: int, body: ReviewBody, request: Request, user: di
 # 전입 (신청 → 소속본부 승인권자 승인·반려 → 명부 자동 편입)
 #   · 중대: 해당 중대본부(또는 상위 대대장·단장) · 대대: 해당 대대본부(또는 상위 단장)
 #   · 사단·군사경찰단 직할(본부·참모부·특수임무대): 단장·사단장급 또는 총괄
-#   · 군수부대·군수 직책·육군본부·최고지휘부(hq): 총괄(admin)만
+#   · 군수부대·군수 직책·육군본부·최고지휘부·육군 주임원사(hq): 총괄(admin)만
 # ════════════════════════════════════════════════════════════════════════
 def _enlistment_dict(r) -> dict:
     d = dict(r)
@@ -955,7 +955,7 @@ def _validate_enlist_selection(conn, desired_unit_id, desired_position_id, desir
     · unit 은 대한민국 육군 직계의 제3보병사단/군사경찰단/군수부대/육군본부 산하 부대여야 한다.
     · 보직 scope 가 선택한 부대에서 허용하는 scope 집합(path['scopes'])에 포함되어야 한다.
     · 무직책(any)은 모든 부대, 군수(logistics)는 군수부대·단 산하 모든 부대,
-      최고지휘부(hq: 참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자)는 육군본부·군수부대에서 선택할 수 있다.
+      최고지휘부·육군본부(hq: 육군 주임원사·참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자)는 육군본부·군수부대에서 선택할 수 있다.
     · battalion/company 문자열을 보냈으면 실제 편제 경로와 일치해야 한다.
     """
     unit = conn.execute("SELECT * FROM units WHERE id = ?", (desired_unit_id,)).fetchone()

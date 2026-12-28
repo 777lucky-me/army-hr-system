@@ -519,7 +519,7 @@ def serialize_user(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> 
     effective_tier = rules.effective_tier(tier, position_scope, position_name)
     effective_tier_label = rules.TIER_LABELS.get(effective_tier, effective_tier)
     # 보직 기반 실효 표시명 — 계정 티어가 아닌 직책으로 승격된 경우 실제 직책명을 노출한다.
-    #   · 최고지휘부(hq) 직책 → effective_tier(admin) 대신 직책명(예: 국방부 차관)
+    #   · 최고지휘부·육군본부(hq) 직책 → effective_tier(admin) 대신 직책명(예: 국방부 차관, 육군 주임원사)
     #   · 군수 직책 → effective_tier(admin) 대신 '총괄(군수)'
     #   · 보직으로 실효 티어가 DB tier 보다 올라간 경우(대대장·부대대장·중대장·행보관·인사과장·군사경찰단장·사단장 등)
     #     → TIER_LABELS('대대장' 등) 대신 실제 직책명(position_name) 그대로 표시 (절대 '단원'으로 보이지 않게)

@@ -392,6 +392,8 @@ def format_kst(iso_str: str | None) -> str | None:
 # ── 전입 승인 권한 (소속본부 · 계급 체계별 승인권자) ──────────────────────
 # 최고지휘부(hq) 직책 공식 표기 — 국방부·대통령실 계통은 정식 명칭으로 판정한다.
 HQ_POSITION_NAMES = {"참모차장", "참모총장", "국방부 차관", "국방부 장관", "국무총리", "국군통수권자"}
+# 육군본부(hq scope) 직책 — 최고지휘부 6종 외에 육군 주임원사도 같은 총괄(admin) 규칙을 따른다.
+ARMY_HQ_POSITION_NAMES = {"육군 주임원사"}
 # DB 동기화 전 데이터(짧은 표기) 하위 호환
 HQ_POSITION_ALIASES = {"총장", "차관", "장관", "총리", "국통"}
 LOGISTICS_POSITION_NAMES = {"군수"}
@@ -424,7 +426,7 @@ def enlistment_approver_rule(
 
     규칙
       1) 군수 직책(logistics) 또는 군수부대(logistics) 전체 → 총괄(admin)만
-      2) 육군본부(headquarters) 또는 최고지휘부 직책(hq) → 총괄(admin)만
+      2) 육군본부(headquarters) 또는 최고지휘부·육군본부 직책(hq — 육군 주임원사 포함) → 총괄(admin)만
       3) 사단·군사경찰단 직할(division/corps/command/staff/detachment) → 단장·사단장급 또는 총괄(admin)
       4) 대대(battalion) → 해당 대대장(또는 상위 단장/총괄)
       5) 중대(company) → 해당 중대장/중대본부(또는 상위 대대장/단장/총괄)
@@ -442,6 +444,7 @@ def enlistment_approver_rule(
         or pos_scope == "hq"
         or pos_name in HQ_POSITION_NAMES
         or pos_name in HQ_POSITION_ALIASES
+        or pos_name in ARMY_HQ_POSITION_NAMES
     ):
         label = "총괄(육군본부)"
         return {
@@ -491,20 +494,21 @@ TIER_RANK = {"member": 0, "hr": 1, "company_cmd": 2, "battalion_cmd": 3, "admin"
 # 최고지휘부(hq) 직책 자동 실효 티어 — 군수와 동일하게 총괄(admin) 전체 권한
 HQ_AUTO_MIN_TIER = "admin"
 
-# ── 전체 29종 보직 → 최소 실효 티어 매핑 ────────────────────────────────
+# ── 전체 30종 보직 → 최소 실효 티어 매핑 ────────────────────────────────
 # DB users.tier 가 낮아도(예: member) 명부 보직에 따라 최소 이 티어의 권한을 자동 부여한다.
 #   · effective_tier(tier, scope, name) = max(DB tier, 이 매핑의 최소 티어)  (DB tier == 'admin' 은 항상 'admin')
 #   · DB tier 가 더 높으면 DB tier 유지 · 보직이 바뀌면 자동 해제(DB users.tier 컬럼은 변경하지 않음)
-#   · admin         : 군수(logistics scope 포함) · 최고지휘부 6종(정식 명칭 + 별칭)
+#   · admin         : 군수(logistics scope 포함) · 최고지휘부 6종(정식 명칭 + 별칭) · 육군 주임원사(hq)
 #   · battalion_cmd : 사단장·부사단장·참모장·주임원사·군사경찰단장·부단장·특수임무대장·대대장·부대대장·대대 주임원사
 #   · company_cmd   : 중대장·부중대장·행보관
 #   · hr            : 인사과장·인사담당관
 #   · member        : 교관·수사관·특수임무요원·군사경찰·일반병·작전장교·무직책
 POSITION_MIN_TIER: dict[str, str] = {
-    # admin — 최고지휘부(hq) 직책 6종 + 하위 호환 별칭 + 군수
+    # admin — 최고지휘부(hq) 직책 6종 + 하위 호환 별칭 + 군수 + 육군 주임원사(육군본부 hq · 군수와 동일 권한)
     **{n: "admin" for n in HQ_POSITION_NAMES},
     **{n: "admin" for n in HQ_POSITION_ALIASES},
     **{n: "admin" for n in LOGISTICS_POSITION_NAMES},
+    "육군 주임원사": "admin",
     # battalion_cmd — 공지 작성·게시·삭제 · 진급 최종 승인 · 휴가/전출 승인 · 전입 심사 · 보직 변경 · 상벌 심의 · 제명 관리 · 인원 명부
     "사단장": "battalion_cmd",
     "부사단장": "battalion_cmd",
@@ -535,11 +539,12 @@ POSITION_MIN_TIER: dict[str, str] = {
 
 
 def is_hq_position(position_name: str | None = None, position_scope: str | None = None) -> bool:
-    """최고지휘부(hq) 직책 여부 — 참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자."""
+    """최고지휘부·육군본부(hq) 직책 여부 — 참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자·육군 주임원사(scope=hq)."""
     return (
         position_scope == "hq"
         or position_name in HQ_POSITION_NAMES
         or position_name in HQ_POSITION_ALIASES
+        or position_name in ARMY_HQ_POSITION_NAMES
     )
 
 
@@ -564,8 +569,8 @@ def effective_tier(tier: str, position_scope: str | None = None, position_name: 
     · 군수 직책(logistics scope 또는 직책명 '군수')은 users.tier 가 무엇이든 admin 과 동일한
       실효 권한(effective_tier = 'admin', 전체 15개 탭 · 전체 PERMISSION_LABELS)을 부여한다.
       보직이 바뀌면 자동 해제.
-    · 최고지휘부(hq) 직책(참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자)도
-      군수와 동일하게 effective_tier = 'admin' (전체 15개 탭 · 전체 25개 권한)을 부여한다.
+    · 최고지휘부(hq) 직책(참모차장·참모총장·국방부 차관·국방부 장관·국무총리·국군통수권자)과
+      육군본부 육군 주임원사(scope=hq)도 군수와 동일하게 effective_tier = 'admin' (전체 15개 탭 · 전체 25개 권한)을 부여한다.
       보직이 바뀌면 자동 해제(DB users.tier 가 admin 이 아닌 한).
     · 지휘부 보직(대대장·부대대장·사단장·군사경찰단장 등)은 battalion_cmd, 중대장·부중대장·행보관은
       company_cmd, 인사과장·인사담당관은 hr 최소 권한을 자동 부여한다. DB tier 가 더 높으면 DB tier 유지.
