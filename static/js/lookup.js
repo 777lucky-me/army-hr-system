@@ -18,6 +18,11 @@
     tabBans.setAttribute("aria-selected", String(isBans));
     panelPeople.hidden = isBans;
     panelBans.hidden = !isBans;
+    var shown = isBans ? panelBans : panelPeople;
+    shown.classList.remove("fx-panel-in");
+    void shown.offsetWidth;
+    shown.classList.add("fx-panel-in");
+    if (window.AHR && window.AHR.syncTabs) window.AHR.syncTabs(document.getElementById("lookupTabs"));
     if (isBans) loadBans();
     try { history.replaceState(null, "", isBans ? "/lookup#bans" : "/lookup"); } catch (e) {}
   }

@@ -1,7 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="container hq-shell">
-  <aside class="hq-side">
+  <aside class="hq-side" id="hqSide">
+    <div class="hq-side-head">
+      <span>인사행정 메뉴</span>
+      <button class="modal-close" type="button" id="hqSideClose">닫기</button>
+    </div>
     <div class="hq-me">
       <div>
         <div class="me-name">{{ user.display_name }}</div>
@@ -30,6 +34,7 @@
         <h1>인사행정 대시보드</h1>
       </div>
       <div class="row hq-top-actions">
+        <button class="btn btn-sm btn-outline hq-menu-btn" id="hqMenuBtn" type="button" aria-controls="hqSide" aria-expanded="false">메뉴</button>
         <span class="chip" id="hqNextChip">다음 결산 확인 중…</span>
         <button class="btn btn-sm btn-outline" id="hqRefresh" type="button">새로고침</button>
         <button class="btn btn-sm btn-outline hq-top-pw" type="button" id="pwOpenBtnTop">비밀번호 변경</button>
@@ -74,14 +79,14 @@
     <!-- 내 정보 -->
     <section class="hq-panel" id="panel-myinfo"{% if default_tab != 'myinfo' %} hidden{% endif %}>
       <p class="panel-desc">로그인 계정과 연결된 본인 명부 정보 · 포인트 · 진급/휴가/전입 기록입니다.</p>
-      <div id="myInfoRoot"><div class="empty"><strong>불러오는 중…</strong></div></div>
+      <div id="myInfoRoot"><div class="skeleton" aria-hidden="true"><div class="sk-line sk-lg" style="width: 46%"></div><div class="sk-line" style="width: 88%"></div><div class="sk-line" style="width: 72%"></div><div class="sk-line sk-sm" style="width: 54%"></div></div></div>
     </section>
 
     {% if 'settlement' in tab_keys %}
     <!-- 행정결산 -->
     <section class="hq-panel" id="panel-settlement" hidden>
       <p class="panel-desc">이번 주(월요일 00:00 ~ 일요일 24:00, KST) 행정결산 현황입니다. 1차는 목요일 22:00(진급), 2차는 일요일 22:00에 진행됩니다.</p>
-      <div id="settlementContent"><div class="empty"><strong>불러오는 중…</strong></div></div>
+      <div id="settlementContent"><div class="skeleton" aria-hidden="true"><div class="sk-line sk-lg" style="width: 40%"></div><div class="sk-line" style="width: 92%"></div><div class="sk-line" style="width: 80%"></div><div class="sk-line sk-sm" style="width: 60%"></div></div></div>
     </section>
     {% endif %}
 
@@ -439,7 +444,7 @@
       <p class="panel-desc">역할/권한 매핑입니다. 디스코드 길드 역할 ID를 티어에 매핑하면 해당 역할을 가진 구성원이 로그인할 때 권한이 부여됩니다.</p>
       <div class="card" style="margin-bottom: 18px;">
         <div class="card-head"><h3>디스코드 역할 ID ↔ 티어 매핑</h3><span class="chip">쉼표(,)로 구분</span></div>
-        <div id="roleMappingRoot" class="stack" style="gap: 14px;"><span class="muted small">불러오는 중…</span></div>
+        <div id="roleMappingRoot" class="stack" style="gap: 14px;"><div class="skeleton" aria-hidden="true"><div class="sk-line" style="width: 70%"></div><div class="sk-line" style="width: 90%"></div><div class="sk-line sk-sm" style="width: 50%"></div></div></div>
         <hr class="card-rule">
         <p class="small muted mb-0">환경변수 <code>DISCORD_ADMIN_ROLE_IDS</code> · <code>DISCORD_BATTALION_CMD_ROLE_IDS</code> · <code>DISCORD_COMPANY_CMD_ROLE_IDS</code> · <code>DISCORD_HR_ROLE_IDS</code> 값도 함께 적용됩니다(합집합). <code>DISCORD_OWNER_ID</code> 계정은 항상 총관리자입니다.</p>
       </div>
@@ -544,6 +549,8 @@
     </form>
   </div>
 </div>
+<div class="hq-scrim" id="hqScrim" aria-hidden="true"></div>
+<nav class="hq-tabbar" id="hqTabbar" aria-label="모바일 인사행정 메뉴"></nav>
 {% endblock %}
 {% block scripts %}
 <script>window.AHR_USER = { tier: "{{ user.tier }}", discord_id: "{{ user.discord_id | e }}", display_name: "{{ user.display_name | e }}" }; window.AHR_DEFAULT_TAB = "{{ default_tab }}";</script>

@@ -210,9 +210,15 @@
     try { history.replaceState(null, "", tab === (window.AHR_DEFAULT_TAB || "overview") ? location.pathname : "#" + tab); } catch (e) {}
     var panel = $("panel-" + tab);
     if (panel) {
-      panel.classList.remove("fx-page-in");
+      panel.classList.remove("fx-page-in", "fx-panel-in");
       void panel.offsetWidth;
-      panel.classList.add("fx-page-in");
+      panel.classList.add("fx-panel-in");
+    }
+    syncMobileNav(tab);
+    closeHqDrawer();
+    if (isMobileNav()) {
+      try { window.scrollTo({ top: 0, behavior: (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "auto" : "smooth" }); }
+      catch (e) { try { window.scrollTo(0, 0); } catch (e2) {} }
     }
     loadTab(tab);
   }
@@ -241,6 +247,62 @@
       switchTab(btn.getAttribute("data-tab"));
     });
   });
+
+  // ══════════════════════════════════════════════════════════════════
+  // 모바일 내비게이션 — 하단 탭바 + 좌측 드로어 (권한 필터 결과만 사용)
+  // ══════════════════════════════════════════════════════════════════
+  var hqTabbar = $("hqTabbar");
+  var hqSide = $("hqSide");
+  var hqScrim = $("hqScrim");
+  var hqMenuBtn = $("hqMenuBtn");
+
+  function isMobileNav() {
+    try { return !!(window.matchMedia && window.matchMedia("(max-width: 960px)").matches); } catch (e) { return false; }
+  }
+  function setHqDrawer(open) {
+    document.body.classList.toggle("hq-drawer-open", open);
+    if (hqMenuBtn) hqMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (hqScrim) hqScrim.classList.toggle("is-open", open);
+    var more = $("hqMoreBtn");
+    if (more) more.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open && hqSide) {
+      var active = hqSide.querySelector(".hq-nav button.is-active");
+      if (active && active.scrollIntoView) { try { active.scrollIntoView({ block: "center" }); } catch (e) {} }
+    }
+  }
+  function closeHqDrawer() { setHqDrawer(false); }
+  function toggleHqDrawer() { setHqDrawer(!document.body.classList.contains("hq-drawer-open")); }
+
+  function syncMobileNav(tab) {
+    if (!hqTabbar) return;
+    Array.prototype.forEach.call(hqTabbar.querySelectorAll("[data-go-tab]"), function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-go-tab") === tab);
+    });
+  }
+  function buildMobileNav() {
+    if (!hqTabbar) return;
+    // ZERO-LEAK: 서버가 권한 필터 후 렌더한 #hqNav 버튼 중 hidden 이 아닌 것만 사용한다.
+    var allowed = navBtns.filter(function (b) { return !b.hidden; });
+    var primary = allowed.slice(0, 4);
+    var html = primary.map(function (b) {
+      var key = b.getAttribute("data-tab");
+      var lbl = b.querySelector("span") ? b.querySelector("span").textContent : key;
+      return '<button type="button" class="hq-tabbar__btn" data-go-tab="' + esc(key) + '"><span>' + esc(lbl) + '</span></button>';
+    }).join("");
+    html += '<button type="button" class="hq-tabbar__btn hq-tabbar__more" id="hqMoreBtn" aria-controls="hqSide" aria-expanded="false"><span>메뉴</span></button>';
+    hqTabbar.innerHTML = html;
+    Array.prototype.forEach.call(hqTabbar.querySelectorAll("[data-go-tab]"), function (b) {
+      b.addEventListener("click", function () { switchTab(b.getAttribute("data-go-tab")); });
+    });
+    var more = $("hqMoreBtn");
+    if (more) more.addEventListener("click", toggleHqDrawer);
+    syncMobileNav(state.activeTab);
+  }
+  if (hqMenuBtn) hqMenuBtn.addEventListener("click", toggleHqDrawer);
+  var hqSideClose = $("hqSideClose");
+  if (hqSideClose) hqSideClose.addEventListener("click", closeHqDrawer);
+  if (hqScrim) hqScrim.addEventListener("click", closeHqDrawer);
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeHqDrawer(); });
 
   // ══════════════════════════════════════════════════════════════════
   // 개요
@@ -278,6 +340,7 @@
         ovStat("대기 휴가·전출", s.pending_leaves, "건", "승인 대기", "accent-navy") +
         ovStat("오늘 지급 포인트", s.points_granted_today, "P", "기록 " + s.points_entries_today + "건 · 1인 한도 200P", "accent-ok");
       runCountUps(root);
+      if (Fx) Fx.stagger(root, ".stat");
 
       var st = data.settlement;
       var next = st.next_settlement;
@@ -320,7 +383,7 @@
   // ══════════════════════════════════════════════════════════════════
   function loadMyInfo() {
     var root = $("myInfoRoot");
-    root.innerHTML = '<div class="empty"><strong>불러오는 중…</strong></div>';
+    root.innerHTML = A.skeleton(4);
     A.api("/api/hq/me").then(function (data) {
       state.self = data.self && data.self.id ? data.self : null;
       state.selfLoaded = true;
@@ -398,7 +461,7 @@
   // ══════════════════════════════════════════════════════════════════
   function loadSettlement() {
     var root = $("settlementContent");
-    root.innerHTML = '<div class="empty"><strong>불러오는 중…</strong></div>';
+    root.innerHTML = A.skeleton(4);
     A.api("/api/hq/settlement/current").then(function (data) {
       var st = data.settlement;
       var p = data.period;
@@ -1518,6 +1581,7 @@
     state.tiers = am.tiers || [];
     setPerms();
     applyPermissions();
+    buildMobileNav();
     loadMeta().then(function () { fillAllMemberSelects(); }).catch(function () {});
     (has("roster.view") ? loadMembersCache(true) : ensureSelf()).catch(function () {});
     var startTab = window.AHR_DEFAULT_TAB || firstAllowedTab();
@@ -1529,6 +1593,9 @@
     Array.prototype.forEach.call(document.querySelectorAll(".hq-panel"), function (p) {
       p.hidden = p.id !== "panel-" + startTab;
     });
+    var startPanel = $("panel-" + startTab);
+    if (startPanel) { startPanel.classList.add("fx-panel-in"); }
+    syncMobileNav(startTab);
     loadSummary();
     if (startTab === "overview") {
       var ov = $("panel-overview");

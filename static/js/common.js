@@ -1,4 +1,4 @@
-/* 대한민국 육군 인사행정체계 v2 — 공용 스크립트 (테마 · 모바일 메뉴 · 토스트 · API · 계급장 뱃지 · 카운트다운) */
+/* 대한민국 육군 인사행정체계 v4 — 공용 스크립트 (테마 · 모바일 드로어 · 토스트 · API · 계급장 뱃지 · 카운트다운 · 반응형 표 · 탭 인디케이터) */
 (function () {
   "use strict";
 
@@ -94,9 +94,12 @@
     return '<span class="tier-chip tier-' + esc(tier) + '">' + esc(label || tierLabel(tier)) + "</span>";
   }
 
-  // ── 테마 (라이트/다크) ──────────────────────────────────────────────
+  function reduceMotion() {
+    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+  }
+
+  // ── 테마 (라이트/다크) — 헤더·드로어 다중 토글 ──────────────────────
   var root = document.documentElement;
-  var themeBtn = document.getElementById("themeToggle");
   var THEME_KEY = "army-hr-theme";
 
   function currentTheme() {
@@ -105,34 +108,51 @@
   function applyTheme(theme) {
     root.setAttribute("data-theme", theme);
     try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
-    if (themeBtn) {
-      var dark = theme === "dark";
-      themeBtn.setAttribute("aria-label", dark ? "밝은 화면으로 전환" : "어두운 화면으로 전환");
-      themeBtn.setAttribute("title", dark ? "밝은 화면으로 전환" : "어두운 화면으로 전환");
-      themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
-      var icon = themeBtn.querySelector(".theme-icon");
+    var dark = theme === "dark";
+    var btns = document.querySelectorAll("#themeToggle, [data-theme-toggle]");
+    Array.prototype.forEach.call(btns, function (btn) {
+      btn.setAttribute("aria-label", dark ? "밝은 화면으로 전환" : "어두운 화면으로 전환");
+      btn.setAttribute("title", dark ? "밝은 화면으로 전환" : "어두운 화면으로 전환");
+      btn.setAttribute("aria-pressed", dark ? "true" : "false");
+      var icon = btn.querySelector(".theme-icon");
       if (icon) icon.textContent = dark ? "밝은 화면" : "어두운 화면";
-    }
+    });
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", dark ? "#0b0b0b" : "#efefed");
   }
   applyTheme(currentTheme());
-  if (themeBtn) {
-    themeBtn.addEventListener("click", function () {
+  Array.prototype.forEach.call(document.querySelectorAll("#themeToggle, [data-theme-toggle]"), function (btn) {
+    btn.addEventListener("click", function () {
       applyTheme(currentTheme() === "dark" ? "light" : "dark");
     });
-  }
+  });
 
-  // ── 모바일 메뉴 ────────────────────────────────────────────────────
+  // ── 모바일 드로어 메뉴 (#mainNav) ───────────────────────────────────
   var navToggle = document.getElementById("navToggle");
   var mainNav = document.getElementById("mainNav");
+  var navScrim = document.getElementById("navScrim");
+  var navClose = document.getElementById("navClose");
   function setNavOpen(open) {
     if (!navToggle || !mainNav) return;
     mainNav.classList.toggle("is-open", open);
     navToggle.setAttribute("aria-expanded", open ? "true" : "false");
     navToggle.setAttribute("aria-label", open ? "메뉴 닫기" : "전체메뉴");
+    document.body.classList.toggle("nav-open", open);
+    if (navScrim) navScrim.classList.toggle("is-open", open);
   }
   if (navToggle && mainNav) {
     navToggle.addEventListener("click", function () {
       setNavOpen(!mainNav.classList.contains("is-open"));
+    });
+    if (navClose) navClose.addEventListener("click", function () { setNavOpen(false); });
+    if (navScrim) navScrim.addEventListener("click", function () { setNavOpen(false); });
+    // 드로어 안의 링크 이동 시 닫기
+    mainNav.addEventListener("click", function (ev) {
+      var el = ev.target;
+      while (el && el !== mainNav) {
+        if (el.tagName === "A" && el.getAttribute("href")) { setNavOpen(false); break; }
+        el = el.parentNode;
+      }
     });
     document.addEventListener("click", function (ev) {
       if (!mainNav.classList.contains("is-open")) return;
@@ -141,19 +161,24 @@
     document.addEventListener("keydown", function (ev) {
       if (ev.key === "Escape") setNavOpen(false);
     });
+    if (window.matchMedia) {
+      var mqDesktop = window.matchMedia("(min-width: 961px)");
+      var onMq = function () { if (mqDesktop.matches) setNavOpen(false); };
+      if (mqDesktop.addEventListener) mqDesktop.addEventListener("change", onMq);
+      else if (mqDesktop.addListener) mqDesktop.addListener(onMq);
+    }
   }
 
-  // ── 로그아웃 ───────────────────────────────────────────────────────
-  var logoutBtn = document.getElementById("logoutBtn");
-  if (logoutBtn) {
-    logoutBtn.addEventListener("click", function () {
+  // ── 로그아웃 (헤더 · 드로어) ────────────────────────────────────────
+  Array.prototype.forEach.call(document.querySelectorAll("#logoutBtn, [data-logout]"), function (btn) {
+    btn.addEventListener("click", function () {
       window.AHR.api("/auth/logout", { method: "POST" }).then(function () {
         location.href = "/";
       }).catch(function (err) {
         window.AHR.toast(err.message || "로그아웃 실패", "error");
       });
     });
-  }
+  });
 
   // ── 토스트 ─────────────────────────────────────────────────────────
   function toast(message, kind) {
@@ -298,6 +323,146 @@
     return '<div class="empty"><strong>' + esc(title) + "</strong>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>";
   }
 
+  // ── 스켈레톤 로딩 블록 ─────────────────────────────────────────────
+  function skeleton(lines) {
+    var n = lines || 3;
+    var widths = [92, 78, 84, 64, 70, 58];
+    var out = '<div class="skeleton" aria-hidden="true">';
+    for (var i = 0; i < n; i++) {
+      var cls = i === 0 ? "sk-line sk-lg" : (i === n - 1 ? "sk-line sk-sm" : "sk-line");
+      out += '<div class="' + cls + '" style="width:' + widths[i % widths.length] + '%"></div>';
+    }
+    return out + "</div>";
+  }
+
+  // ── 반응형 표: 모바일 카드형 리스트용 data-label 자동 부여 + 행 스태거 ──
+  function labelTable(table) {
+    if (!table) return;
+    var heads = [];
+    var thead = table.tHead;
+    if (thead && thead.rows.length) {
+      var hr = thead.rows[thead.rows.length - 1];
+      Array.prototype.forEach.call(hr.cells, function (th) { heads.push((th.textContent || "").replace(/\s+/g, " ").trim()); });
+    }
+    var bodies = table.tBodies;
+    for (var b = 0; b < bodies.length; b++) {
+      var rows = bodies[b].rows;
+      for (var r = 0; r < rows.length; r++) {
+        var cells = rows[r].cells;
+        for (var c = 0; c < cells.length; c++) {
+          var td = cells[c];
+          if (td.tagName !== "TD") continue;
+          if (td.colSpan > 1) continue;
+          if (!td.hasAttribute("data-label")) td.setAttribute("data-label", heads[c] || "");
+        }
+      }
+    }
+  }
+
+  function staggerRows(scope) {
+    if (!scope || reduceMotion()) return;
+    var bodies = scope.querySelectorAll("tbody");
+    Array.prototype.forEach.call(bodies, function (tb) {
+      var rows = tb.children;
+      for (var i = 0; i < rows.length; i++) {
+        var tr = rows[i];
+        if (tr.tagName !== "TR") continue;
+        if (tr.classList.contains("fx-row")) continue;
+        if (tr.cells.length === 1 && tr.cells[0].colSpan > 1) continue;
+        tr.style.setProperty("--fx-i", String(Math.min(i, 12)));
+        tr.classList.add("fx-row");
+      }
+    });
+  }
+
+  var tableRaf = null;
+  function refreshTables() {
+    if (tableRaf) return;
+    var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    tableRaf = raf(function () {
+      tableRaf = null;
+      var scope = document.getElementById("main") || document.body;
+      Array.prototype.forEach.call(scope.querySelectorAll("table.data"), labelTable);
+      staggerRows(scope);
+    });
+  }
+  refreshTables();
+  (function observeTables() {
+    var scope = document.getElementById("main") || document.body;
+    if (!("MutationObserver" in window) || !scope) return;
+    var mo = new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        if (muts[i].addedNodes && muts[i].addedNodes.length) { refreshTables(); break; }
+      }
+    });
+    mo.observe(scope, { childList: true, subtree: true });
+  })();
+
+  // ── 탭 슬라이딩 인디케이터 (.tabs > .tab-indicator) ─────────────────
+  function positionIndicator(tabsEl) {
+    if (!tabsEl) return;
+    var ind = tabsEl.querySelector(".tab-indicator");
+    if (!ind) {
+      ind = document.createElement("span");
+      ind.className = "tab-indicator";
+      ind.setAttribute("aria-hidden", "true");
+      tabsEl.appendChild(ind);
+    }
+    tabsEl.classList.add("has-indicator");
+    var active = tabsEl.querySelector(".tab.is-active");
+    if (!active || !active.offsetWidth) { ind.style.opacity = "0"; return; }
+    ind.style.opacity = "1";
+    ind.style.width = active.offsetWidth + "px";
+    ind.style.transform = "translate3d(" + active.offsetLeft + "px,0,0)";
+    if (tabsEl.scrollWidth > tabsEl.clientWidth + 2) {
+      var target = active.offsetLeft - Math.max(0, (tabsEl.clientWidth - active.offsetWidth) / 2);
+      try { tabsEl.scrollTo({ left: Math.max(0, target), behavior: reduceMotion() ? "auto" : "smooth" }); }
+      catch (e) { try { tabsEl.scrollLeft = Math.max(0, target); } catch (e2) {} }
+    }
+  }
+  var tabsRaf = {};
+  function scheduleTabs(tabsEl) {
+    if (!tabsEl) return;
+    var key = tabsEl.id || ("tabs-" + Math.random().toString(36).slice(2, 7));
+    if (tabsRaf[key]) return;
+    var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    tabsRaf[key] = raf(function () {
+      tabsRaf[key] = null;
+      positionIndicator(tabsEl);
+    });
+  }
+  function syncTabs(scope) {
+    var list = (scope || document).querySelectorAll(".tabs");
+    Array.prototype.forEach.call(list, scheduleTabs);
+  }
+  function initTabs() {
+    var list = document.querySelectorAll(".tabs");
+    Array.prototype.forEach.call(list, function (tabsEl) {
+      scheduleTabs(tabsEl);
+      if ("MutationObserver" in window) {
+        var mo = new MutationObserver(function () { scheduleTabs(tabsEl); });
+        mo.observe(tabsEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+      }
+    });
+    document.addEventListener("click", function (ev) {
+      var el = ev.target;
+      while (el && el !== document.body) {
+        if (el.classList && el.classList.contains("tab")) {
+          var box = el.closest ? el.closest(".tabs") : null;
+          if (box) { setTimeout(function () { scheduleTabs(box); }, 0); }
+          break;
+        }
+        el = el.parentNode;
+      }
+    });
+    window.addEventListener("resize", function () { syncTabs(); });
+    window.addEventListener("load", function () { syncTabs(); });
+    if (document.fonts && document.fonts.ready) {
+      try { document.fonts.ready.then(function () { syncTabs(); }); } catch (e) {}
+    }
+  }
+  initTabs();
+
   window.AHR = {
     api: api,
     toast: toast,
@@ -309,6 +474,9 @@
     startCountdown: startCountdown,
     statusChip: statusChip,
     emptyBox: emptyBox,
+    skeleton: skeleton,
+    syncTabs: syncTabs,
+    refreshTables: refreshTables,
     pad2: pad2,
     RANK_LADDER: RANK_LADDER,
     RANK_META: RANK_META,

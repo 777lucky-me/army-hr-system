@@ -1,8 +1,9 @@
 /* ════════════════════════════════════════════════════════════════════
-   대한민국 육군 인사행정체계 v2 — 모션 + 사운드 엔진 (fx.js)
+   대한민국 육군 인사행정체계 v4 — 모션 + 사운드 엔진 (fx.js)
    · Web Audio API 기반 효과음 (AudioContext 가드 — 미지원·차단 환경에서도 0예외)
-   · 상단 음소거 토글 (localStorage 'army-hr-sfx' 저장)
-   · 승인 도장(스탬프) 쾅 오버레이 · 반려 쉐이크 · 숫자 카운트업 · 카드 스태거 · 결산 타이머 펄스
+   · 상단·드로어 음소거 토글 (localStorage 'army-hr-sfx' 저장)
+   · 승인 도장(스탬프) 쾅 오버레이 · 반려 쉐이크 · 숫자 카운트업(팝) · 카드 스태거
+   · 결산 타이머 펄스 · 스크롤 등장(fx-reveal) · 헤더 스크롤 상태·높이 측정
    외부 CDN/네트워크 호출 0
    ════════════════════════════════════════════════════════════════════ */
 (function () {
@@ -10,6 +11,10 @@
 
   var STORAGE_KEY = "army-hr-sfx";
   var audioCtx = null;
+
+  function reduceMotion() {
+    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+  }
 
   // ── 음소거 설정 ─────────────────────────────────────────────────────
   function isMuted() {
@@ -21,15 +26,16 @@
     if (!muted) { try { play("click"); } catch (e) {} }
   }
   function syncToggle() {
-    var btn = document.getElementById("sfxToggle");
-    if (!btn) return;
     var muted = isMuted();
-    btn.setAttribute("aria-pressed", muted ? "true" : "false");
-    btn.setAttribute("aria-label", muted ? "효과음 켜기" : "효과음 끄기");
-    btn.setAttribute("title", muted ? "효과음 켜기" : "효과음 끄기");
-    var icon = btn.querySelector(".sfx-icon");
-    if (icon) icon.textContent = muted ? "효과음 꺼짐" : "효과음";
-    btn.classList.toggle("is-muted", muted);
+    var btns = document.querySelectorAll("#sfxToggle, [data-sfx-toggle]");
+    Array.prototype.forEach.call(btns, function (btn) {
+      btn.setAttribute("aria-pressed", muted ? "true" : "false");
+      btn.setAttribute("aria-label", muted ? "효과음 켜기" : "효과음 끄기");
+      btn.setAttribute("title", muted ? "효과음 켜기" : "효과음 끄기");
+      var icon = btn.querySelector(".sfx-icon");
+      if (icon) icon.textContent = muted ? "효과음 꺼짐" : "효과음";
+      btn.classList.toggle("is-muted", muted);
+    });
   }
 
   // ── AudioContext (가드) ─────────────────────────────────────────────
@@ -164,7 +170,7 @@
     setTimeout(function () { el.classList.remove("fx-shake"); }, 520);
   }
 
-  // ── 숫자 카운트업 ───────────────────────────────────────────────────
+  // ── 숫자 카운트업 (+ 완료 시 살짝 팝) ───────────────────────────────
   function countUp(el, target, opts) {
     if (!el) return;
     opts = opts || {};
@@ -173,15 +179,21 @@
     var prefix = opts.prefix || "";
     var n = Number(target);
     if (isNaN(n)) { el.textContent = prefix + String(target) + suffix; return; }
-    var reduce = false;
-    try { reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
-    if (reduce) { el.textContent = prefix + n.toLocaleString("ko-KR") + suffix; return; }
+    if (reduceMotion()) { el.textContent = prefix + n.toLocaleString("ko-KR") + suffix; return; }
     var start = null;
     var from = 0;
     try {
       var cur = Number(String(el.textContent).replace(/[^0-9.-]/g, ""));
       if (!isNaN(cur) && cur > 0 && cur < n) from = cur;
     } catch (e) {}
+    function pop() {
+      try {
+        el.classList.remove("fx-count-pop");
+        void el.offsetWidth;
+        el.classList.add("fx-count-pop");
+        setTimeout(function () { el.classList.remove("fx-count-pop"); }, 380);
+      } catch (e) {}
+    }
     function frame(ts) {
       if (start === null) start = ts;
       var p = Math.min(1, (ts - start) / duration);
@@ -189,6 +201,7 @@
       var val = Math.round(from + (n - from) * eased);
       el.textContent = prefix + val.toLocaleString("ko-KR") + suffix;
       if (p < 1) requestAnimationFrame(frame);
+      else pop();
     }
     if (window.requestAnimationFrame) requestAnimationFrame(frame);
     else el.textContent = prefix + n.toLocaleString("ko-KR") + suffix;
@@ -196,7 +209,7 @@
 
   // ── 카드 스태거 등장 ────────────────────────────────────────────────
   function stagger(root, selector) {
-    if (!root) return;
+    if (!root || reduceMotion()) return;
     var items = selector ? root.querySelectorAll(selector) : root.children;
     Array.prototype.forEach.call(items, function (el, i) {
       el.style.setProperty("--fx-i", String(Math.min(i, 14)));
@@ -218,7 +231,75 @@
   // ── 페이지 진입 모션 ────────────────────────────────────────────────
   function pageIn() {
     var main = document.getElementById("main");
-    if (main) main.classList.add("fx-page-in");
+    if (!main) return;
+    main.classList.remove("fx-page-in");
+    void main.offsetWidth;
+    main.classList.add("fx-page-in");
+    // 애니메이션 종료 후 클래스 제거 — main 에 transform 이 남아 fixed 자식(탭바·모달)의 기준이 되는 것 방지
+    setTimeout(function () { main.classList.remove("fx-page-in"); }, 420);
+  }
+
+  // ── 스크롤 등장 (IntersectionObserver → .fx-reveal.is-in) ───────────
+  var revealIO = null;
+  function markReveal(root) {
+    if (!revealIO || !root || root.nodeType !== 1) return;
+    var sel = "main .card, main .org-node, main .ph-quick a, main .notice-item, main .lookup-card, main .section-head, main .page-head h1";
+    var nodes = [];
+    if (root.matches && root.matches(sel)) nodes.push(root);
+    if (root.querySelectorAll) nodes = nodes.concat(Array.prototype.slice.call(root.querySelectorAll(sel)));
+    nodes.forEach(function (el) {
+      if (el.classList.contains("fx-reveal")) return;
+      if (el.classList.contains("fx-stagger-item")) return;
+      if (el.closest && (el.closest(".hq-panel") || el.closest(".modal") || el.closest(".hq-side"))) return;
+      el.classList.add("fx-reveal");
+      revealIO.observe(el);
+      setTimeout(function () { if (!el.classList.contains("is-in")) el.classList.add("is-in"); }, 1800);
+    });
+  }
+  function initReveal() {
+    if (reduceMotion() || !("IntersectionObserver" in window)) return;
+    var batch = 0;
+    revealIO = new IntersectionObserver(function (entries) {
+      var idx = 0;
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        var el = en.target;
+        el.style.setProperty("--fx-delay", String(Math.min(idx, 5) * 55) + "ms");
+        el.classList.add("is-in");
+        revealIO.unobserve(el);
+        idx++;
+      });
+      batch++;
+    }, { rootMargin: "0px 0px -5% 0px", threshold: 0.05 });
+    var main = document.getElementById("main");
+    markReveal(main);
+    if (main && "MutationObserver" in window) {
+      var mo = new MutationObserver(function (muts) {
+        for (var i = 0; i < muts.length; i++) {
+          var added = muts[i].addedNodes;
+          for (var j = 0; j < added.length; j++) {
+            if (added[j].nodeType === 1) markReveal(added[j]);
+          }
+        }
+      });
+      mo.observe(main, { childList: true, subtree: true });
+    }
+  }
+
+  // ── 헤더 스크롤 그림자 · 높이 측정 ──────────────────────────────────
+  function initHeader() {
+    var header = document.getElementById("siteHeader");
+    if (!header) return;
+    function syncHeight() {
+      try { document.documentElement.style.setProperty("--header-h", header.offsetHeight + "px"); } catch (e) {}
+    }
+    function onScroll() { header.classList.toggle("is-scrolled", (window.scrollY || window.pageYOffset || 0) > 4); }
+    syncHeight();
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", syncHeight);
+    window.addEventListener("load", syncHeight);
+    if (window.ResizeObserver) { try { new ResizeObserver(syncHeight).observe(header); } catch (e) {} }
   }
 
   // ── 권한 거부 피드백 ────────────────────────────────────────────────
@@ -233,7 +314,7 @@
   document.addEventListener("click", function (ev) {
     var el = ev.target;
     while (el && el !== document.body) {
-      if (el.matches && el.matches(".btn, .tab, .hq-nav button, .main-nav a, .icon-btn, .org-toggle, button")) {
+      if (el.matches && el.matches(".btn, .tab, .hq-nav button, .hq-tabbar__btn, .m-tabbar__item, .main-nav a, .icon-btn, .org-toggle, .pubh__btn, button")) {
         if (!el.disabled && !el.classList.contains("fx-no-sound")) play("click");
         break;
       }
@@ -251,15 +332,21 @@
   document.addEventListener("pointerdown", unlock, { once: true, passive: true });
   document.addEventListener("keydown", unlock, { once: true });
 
-  document.addEventListener("DOMContentLoaded", function () {
+  var booted = false;
+  function boot() {
+    if (booted) return;
+    booted = true;
     syncToggle();
-    var btn = document.getElementById("sfxToggle");
-    if (btn) {
+    var btns = document.querySelectorAll("#sfxToggle, [data-sfx-toggle]");
+    Array.prototype.forEach.call(btns, function (btn) {
       btn.addEventListener("click", function () { setMuted(!isMuted()); });
-    }
+    });
     pageIn();
-  });
-  if (document.readyState !== "loading") { syncToggle(); pageIn(); }
+    initReveal();
+    initHeader();
+  }
+  document.addEventListener("DOMContentLoaded", boot);
+  if (document.readyState !== "loading") boot();
 
   window.Fx = {
     play: play,

@@ -105,6 +105,7 @@
         }
       }
       if (window.Fx) window.Fx.stagger(document.getElementById("homeStats"), ".stat");
+      if (window.Fx && newsRoot) window.Fx.stagger(newsRoot, ".notice-item");
     }).catch(function (err) {
       var newsRoot = document.getElementById("homeNotices");
       if (newsRoot) newsRoot.innerHTML = '<div class="error-box">개요를 불러오지 못했습니다: ' + A.esc(err.message) + "</div>";

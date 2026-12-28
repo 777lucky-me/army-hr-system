@@ -18,6 +18,7 @@
         load();
       });
     });
+    if (window.AHR && window.AHR.syncTabs) window.AHR.syncTabs(root);
   }
 
   function load() {
