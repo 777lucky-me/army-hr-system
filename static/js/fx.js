@@ -518,6 +518,44 @@
     if (window.ResizeObserver) { try { new ResizeObserver(syncHeight).observe(header); } catch (e) {} }
   }
 
+  // ── ROKF 부대 로고 시작 인트로 스플래시 (세션당 1회 · 클릭·탭·키 입력 시 즉시 스킵) ──
+  var SPLASH_KEY = "rokf_splash_done";
+  var SPLASH_AUTO_MS = 1250;
+  var SPLASH_OUT_MS = 390;
+  function initSplash() {
+    var el = document.getElementById("rokfSplash");
+    var root = document.documentElement;
+    var on = root.classList.contains("rokf-splash-on");
+    if (!el) { root.classList.remove("rokf-splash-on", "rokf-splash-leaving"); return; }
+    if (!on || reduceMotion()) {
+      root.classList.remove("rokf-splash-on", "rokf-splash-leaving");
+      if (el.parentNode) el.parentNode.removeChild(el);
+      return;
+    }
+    try { sessionStorage.setItem(SPLASH_KEY, "1"); } catch (e) {}
+    var done = false;
+    var autoTimer = null;
+    function finish() {
+      if (done) return;
+      done = true;
+      clearTimeout(autoTimer);
+      document.removeEventListener("keydown", onKey, true);
+      el.removeEventListener("pointerdown", finish);
+      el.removeEventListener("click", finish);
+      el.classList.add("is-leaving");
+      root.classList.add("rokf-splash-leaving");
+      setTimeout(function () {
+        if (el.parentNode) el.parentNode.removeChild(el);
+        root.classList.remove("rokf-splash-on", "rokf-splash-leaving");
+      }, SPLASH_OUT_MS);
+    }
+    function onKey() { finish(); }
+    el.addEventListener("pointerdown", finish, { passive: true });
+    el.addEventListener("click", finish);
+    document.addEventListener("keydown", onKey, true);
+    autoTimer = setTimeout(finish, SPLASH_AUTO_MS);
+  }
+
   // ── 권한 거부 피드백 ────────────────────────────────────────────────
   function denied(message) {
     play("denied");
@@ -552,6 +590,7 @@
   function boot() {
     if (booted) return;
     booted = true;
+    initSplash();
     syncToggle();
     var btns = document.querySelectorAll("#sfxToggle, [data-sfx-toggle]");
     Array.prototype.forEach.call(btns, function (btn) {

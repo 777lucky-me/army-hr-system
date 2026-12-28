@@ -1378,7 +1378,7 @@ def main() -> int:
         for asset in ["/static/css/style.css", "/static/js/fx.js", "/static/js/common.js", "/static/js/hq.js",
                       "/static/js/home.js", "/static/js/login.js", "/static/js/register.js", "/static/js/org.js",
                       "/static/js/guide.js", "/static/js/lookup.js", "/static/js/news.js", "/static/js/unit.js",
-                      "/static/js/consent.js", "/static/js/news_detail.js", "/static/img/favicon.svg"]:
+                      "/static/js/consent.js", "/static/js/news_detail.js", "/static/img/favicon.svg", "/static/img/rokf-logo.jpg"]:
             check(f"GET {asset} → 200", anon.get(base + asset, timeout=10).status_code == 200)
 
         fx_js = anon.get(base + "/static/js/fx.js", timeout=10).text
@@ -1397,6 +1397,19 @@ def main() -> int:
         base_html = anon.get(base + "/", timeout=10).text
         check("base.html: 상단 음소거 토글 버튼(id=sfxToggle) + fx.js 로드", 'id="sfxToggle"' in base_html and "/static/js/fx.js" in base_html)
         check("base.html: 대한민국 육군 인사행정체계 브랜드 + 비공식 고지", "대한민국 육군 인사행정체계" in base_html and "비공식 인사행정 도구" in base_html)
+        check("ROKF 로고: base.html 시작 스플래시(#rokfSplash) · 헤더 로고 썸네일(.pubh__logo-img) · 파비콘 반영",
+              all(k in base_html for k in ['id="rokfSplash"', '/static/img/rokf-logo.jpg', "rokf_splash_done",
+                                           'class="pubh__logo-img"', 'rel="icon" type="image/jpeg"']))
+        check("ROKF 로고: fx.js 세션당 1회 스플래시 제어(initSplash · rokf_splash_done · is-leaving)",
+              all(k in fx_js for k in ["initSplash", "rokfSplash", "rokf_splash_done", "rokf-splash-on", "is-leaving"]))
+        check("ROKF 로고: style.css 스플래시 키프레임(rokf-splash-in/pop/bar/out) + 로고 라운드 스타일",
+              all(k in css for k in ["@keyframes rokf-splash-in", "@keyframes rokf-splash-pop", "@keyframes rokf-splash-bar",
+                                     "@keyframes rokf-splash-out", ".rokf-splash__logo", ".lg-logo", ".reg-brand__logo", ".pubh__logo-img"]))
+        lg_ro = anon.get(base + "/login", timeout=10).text
+        rg_ro = anon.get(base + "/register", timeout=10).text
+        check("ROKF 로고: 로그인 카드(.lg-logo) · 회원가입 Discord 카드(.reg-brand__logo)에 부대 로고 배지",
+              'class="lg-logo"' in lg_ro and '/static/img/rokf-logo.jpg' in lg_ro
+              and 'class="reg-brand__logo"' in rg_ro and '/static/img/rokf-logo.jpg' in rg_ro)
         check("공개 홈: 보직 29종 안내 · 제3보병사단/군사경찰단 분리 표기 · 구 브랜드 잔존 없음",
               "29종" in base_html and "제3보병사단" in base_html and "군사경찰단" in base_html and "제3보병사단 군사경찰단" not in base_html and "국제평화지원단" not in base_html)
 

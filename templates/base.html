@@ -8,10 +8,23 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#efefed">
   <script>try{var t=localStorage.getItem('army-hr-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
+  <script>try{if(sessionStorage.getItem('rokf_splash_done')!=='1'){if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches){sessionStorage.setItem('rokf_splash_done','1');}else{document.documentElement.classList.add('rokf-splash-on');}}}catch(e){}</script>
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="icon" type="image/jpeg" href="/static/img/rokf-logo.jpg">
+  <link rel="apple-touch-icon" href="/static/img/rokf-logo.jpg">
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body data-page="{{ active }}">
+<div class="rokf-splash" id="rokfSplash" aria-hidden="true">
+  <div class="rokf-splash__inner">
+    <div class="rokf-splash__logo"><img src="/static/img/rokf-logo.jpg" alt="" width="250" height="250"></div>
+    <div class="rokf-splash__text">
+      <strong class="rokf-splash__title">ROKF<span>·</span>대한민국 최전방</strong>
+      <span class="rokf-splash__sub">인사행정체계</span>
+    </div>
+    <div class="rokf-splash__bar" aria-hidden="true"><span></span></div>
+  </div>
+</div>
 <a class="skip-link" href="#main">본문 바로가기</a>
 {% if demo_mode %}
 <div class="demo-bar" role="note">
@@ -34,11 +47,7 @@
       </div>
       <div class="pubh__brand">
         <a class="pubh__logo" href="/" aria-label="대한민국 육군 인사행정체계 홈">
-          <svg class="pubh__emblem" viewBox="0 0 64 64" aria-hidden="true">
-            <path d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
-            <path d="M32 12l4.6 9.3 10.3 1.5-7.5 7.3 1.8 10.2L32 35.4l-9.2 4.9 1.8-10.2-7.5-7.3 10.3-1.5z" fill="currentColor"/>
-            <polyline points="20,48 32,42 44,48" fill="none" stroke="currentColor" stroke-width="2" opacity=".7" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
+          <img class="pubh__logo-img" src="/static/img/rokf-logo.jpg" alt="ROKF 대한민국 최전방 부대 로고" width="34" height="34">
           <span class="pubh__word">
             <b>대한민국 육군</b>
             <small>인사행정체계 · 제3보병사단 · 군사경찰단</small>
