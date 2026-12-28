@@ -500,15 +500,25 @@ def is_hq_position(position_name: str | None = None, position_scope: str | None 
     )
 
 
+def is_logistics_position(position_scope: str | None = None, position_name: str | None = None) -> bool:
+    """군수 직책 여부 — scope == 'logistics' 또는 직책명 '군수'."""
+    return position_scope == "logistics" or position_name in LOGISTICS_POSITION_NAMES
+
+
 def effective_tier(tier: str, position_scope: str | None = None, position_name: str | None = None) -> str:
     """DB users.tier + 연결 명부 보직 → 실효 티어 (권한·탭 계산용 · DB 컬럼은 변경하지 않음).
 
+    · 군수 직책(logistics scope 또는 직책명 '군수')은 users.tier 가 무엇이든 admin 과 동일한
+      실효 권한(effective_tier = 'admin', 전체 15개 탭 · 전체 PERMISSION_LABELS)을 부여한다.
+      보직이 바뀌면 자동 해제.
     · 최고지휘부(hq) 직책은 users.tier 가 member / hr / company_cmd 여도 최소 battalion_cmd
       (notice.write · notice.manage 포함)로 자동 승격된다. 보직이 바뀌면 자동 해제.
-    · admin 은 원래 users.tier == 'admin' 일 때만 admin 으로 유지한다 (총괄 전용 규칙 보호).
+    · admin 은 원래 users.tier == 'admin' 일 때도 admin 으로 유지한다.
     """
     if tier == "admin":
         return tier
+    if is_logistics_position(position_scope, position_name):
+        return "admin"
     if not is_hq_position(position_name, position_scope):
         return tier
     if TIER_RANK.get(tier, 0) < TIER_RANK[HQ_AUTO_MIN_TIER]:
@@ -520,14 +530,19 @@ def can_approve_enlistment(rule_scope: str, approver: dict) -> bool:
     """판정 규칙(scope)과 승인자 컨텍스트로 해당 전입 신청의 승인·반려 가능 여부.
 
     approver 컨텍스트
-      · is_admin             : tier == 'admin'
+      · is_admin             : tier == 'admin' 또는 effective_tier == 'admin' (군수 직책 포함)
+      · effective_tier       : 승인자 실효 티어 (선택 · 'admin' 이면 총괄과 동일)
       · tier                 : 승인자 계정 티어
       · position_name        : 승인자 명부 보직명 (없으면 None)
       · in_target_top        : 승인자 소속 부대가 신청 부대의 최상위 부대 산하인지
       · in_target_battalion  : 승인자 소속 부대가 신청 대대(산하 포함)인지
       · in_target_company    : 승인자 소속 부대가 신청 중대인지
+
+    군수 직책(position_name == '군수')은 effective_tier 와 무관하게 총괄(admin)과 동일하게 판정한다.
     """
-    if approver.get("is_admin"):
+    if approver.get("is_admin") or approver.get("effective_tier") == "admin":
+        return True
+    if is_logistics_position(None, approver.get("position_name")):
         return True
     if rule_scope == "admin":
         return False

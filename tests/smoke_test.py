@@ -2160,6 +2160,99 @@ def main() -> int:
                   json.dumps({"eff": me_dep2.get("effective_tier"), "perms": me_dep2.get("permissions")}, ensure_ascii=False)[:200])
             r = s_dep.post(base6 + "/api/hq/notices", json={"title": "해제 후 공지", "body": "권한 없음 검증", "category": "육군 본부"}, timeout=10)
             check("HQ(국방부 차관): 보직 변경 후 공지 작성 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:160])
+
+            # ── 군수 직책 = 총괄(admin) 동일 실효 권한 ──────────────────────────────
+            print("  -- 군수 직책 총괄(admin) 권한")
+            check("rules: is_logistics_position — scope=logistics 또는 직책명 '군수'",
+                  _hr_rules.is_logistics_position("logistics", None) is True
+                  and _hr_rules.is_logistics_position("company", "군수") is True
+                  and _hr_rules.is_logistics_position("company", "군사경찰") is False
+                  and _hr_rules.is_logistics_position(None, None) is False)
+            logi_tabs = _hr_rules.tabs_for("member", "admin")
+            check("rules.effective_tier: 군수 직책(member/hr/company_cmd) → admin · 전체 15개 탭 · 전체 PERMISSION_LABELS",
+                  _hr_rules.effective_tier("member", "logistics", "군수") == "admin"
+                  and _hr_rules.effective_tier("member", "company", "군수") == "admin"
+                  and _hr_rules.effective_tier("hr", "logistics", None) == "admin"
+                  and _hr_rules.effective_tier("company_cmd", "logistics", "군수") == "admin"
+                  and len(logi_tabs) == 15
+                  and all(_hr_rules.TAB_LABELS[k] for k in _hr_rules.TAB_LABELS)
+                  and set(_hr_rules.permissions_for_effective("member", "admin")) == set(_hr_rules.PERMISSION_LABELS.keys()))
+
+            s_logi, m_logi, e_logi, st_logi = sc_register("logikor", "군수관", 30, 25)  # 군수부대 본부 · 군수
+            check("군수준비: 군수 계정 가입(군수부대 본부 · 군수, users.tier=member) → 200",
+                  st_logi == 200 and m_logi and e_logi
+                  and (s_logi.get(base6 + "/auth/me", timeout=10).json().get("user") or {}).get("tier") == "member",
+                  f"status={st_logi}")
+            rr = sc_admin.post(base6 + f"/api/hq/enlistments/{e_logi}/approve", json={"note": "군수 배치"}, timeout=10)
+            check("군수준비: 총괄(admin) 승인(군수부대 본부 · 군수) → 200", rr.status_code == 200, rr.text[:200])
+            me_logi = s_logi.get(base6 + "/auth/me", timeout=10).json()["user"]
+            logi_html = s_logi.get(base6 + "/hq", timeout=10).text
+            check("군수(users.tier=member): effective_tier=admin · 전체 15개 탭 노출(개요~접속 기록) · 전체 권한 보유",
+                  me_logi.get("tier") == "member" and me_logi.get("effective_tier") == "admin"
+                  and set(me_logi["permissions"]) == set(_hr_rules.PERMISSION_LABELS.keys())
+                  and logi_html.count('data-tab="') == 15
+                  and all(k in logi_html for k in ['data-tab="overview"', 'id="panel-overview"', 'data-tab="enlistments"',
+                                                   'data-tab="notices"', 'data-tab="roles"', 'data-tab="users"',
+                                                   'data-tab="audit"', 'data-tab="loginlogs"']),
+                  json.dumps({"tier": me_logi.get("tier"), "eff": me_logi.get("effective_tier"),
+                              "tabs": logi_html.count('data-tab="')}, ensure_ascii=False))
+
+            # 총괄 전용 기능: 사용자 계정·감사 로그·접속 기록 조회
+            r_u = s_logi.get(base6 + "/api/hq/users", timeout=10)
+            r_a = s_logi.get(base6 + "/api/hq/audit_logs", timeout=10)
+            r_l = s_logi.get(base6 + "/api/hq/login_logs", timeout=10)
+            check("군수: 총괄 전용 조회 — 사용자 계정·감사 로그·접속 기록 → 200",
+                  all(x.status_code == 200 for x in (r_u, r_a, r_l)),
+                  f"users={r_u.status_code} audit={r_a.status_code} loginlogs={r_l.status_code}")
+
+            # 군수부대 · 육군본부(총괄 전용 규칙) 전입 승인 + 해제 검증용 대기 신청 1건 추가
+            _, _, e_logi_u, _ = sc_register("applogi1", "군수신청", 32, 21)   # 군수부대 1중대 · 일반병
+            _, _, e_logi_hq, _ = sc_register("applogi2", "본부신청", 2, 31)   # 육군본부 · 국군통수권자
+            _, _, e_logi_keep, _ = sc_register("applogi3", "잔류신청", 32, 21)  # 해제 후 403 검증용
+            logi_enl = s_logi.get(base6 + "/api/hq/enlistments", timeout=10).json()
+            logi_rows = {x["id"]: x for x in logi_enl["items"]}
+            check("군수: 전입 심사 목록 — 군수부대·육군본부 신청 모두 can_review=true · 총괄(군수)/총괄(육군본부)",
+                  logi_rows[e_logi_u]["can_review"] is True and logi_rows[e_logi_hq]["can_review"] is True
+                  and logi_rows[e_logi_u]["approver_label"] == "총괄(군수)"
+                  and logi_rows[e_logi_hq]["approver_label"] == "총괄(육군본부)",
+                  json.dumps({k: (logi_rows[k]["can_review"], logi_rows[k]["approver_label"]) for k in (e_logi_u, e_logi_hq)}, ensure_ascii=False))
+            r1 = s_logi.post(base6 + f"/api/hq/enlistments/{e_logi_u}/approve", json={"note": "군수 승인"}, timeout=10)
+            check("군수: 군수부대 1중대 일반병 전입 승인 → 200",
+                  r1.status_code == 200 and (r1.json().get("enlistment") or {}).get("status") == "approved", r1.text[:240])
+            r2 = s_logi.post(base6 + f"/api/hq/enlistments/{e_logi_hq}/approve", json={"note": "본부 승인"}, timeout=10)
+            check("군수: 육군본부 국군통수권자 전입 승인 → 200",
+                  r2.status_code == 200 and (r2.json().get("enlistment") or {}).get("status") == "approved", r2.text[:240])
+
+            # 공지 작성 + 즉시 게시(200) · 초안 게시(PATCH) 200
+            r_n = s_logi.post(base6 + "/api/hq/notices", json={"title": "군수 공지", "body": "군수 직책 총괄 권한 검증", "category": "육군 본부", "published": True}, timeout=10)
+            d_n = r_n.json() if r_n.status_code == 200 else {}
+            logi_notice_id = (d_n.get("notice") or {}).get("id")
+            check("군수: 공지 작성 + 즉시 게시(published=true) → 200",
+                  r_n.status_code == 200 and (d_n.get("notice") or {}).get("published") is True and logi_notice_id,
+                  r_n.text[:240])
+            r_d = s_logi.post(base6 + "/api/hq/notices", json={"title": "군수 초안", "body": "게시 흐름 검증", "category": "육군 본부"}, timeout=10)
+            logi_draft_id = ((r_d.json() if r_d.status_code == 200 else {}).get("notice") or {}).get("id")
+            r_p = s_logi.patch(base6 + f"/api/hq/notices/{logi_draft_id}", json={"published": True}, timeout=10) if logi_draft_id else None
+            check("군수: 공지 초안 작성 → 게시(PATCH published=true) → 200",
+                  r_d.status_code == 200 and r_p is not None and r_p.status_code == 200 and r_p.json()["notice"]["published"] is True,
+                  r_d.text[:160] + " / " + (r_p.text[:160] if r_p is not None else "no draft"))
+
+            # 보직을 무직책으로 변경 → 자동 해제 (users.tier=member 유지 · effective_tier=member)
+            rr = sc_admin.patch(base6 + f"/api/hq/members/{m_logi}/assignment", json={"position_id": 32}, timeout=10)
+            me_logi2 = s_logi.get(base6 + "/auth/me", timeout=10).json()["user"]
+            logi_html2 = s_logi.get(base6 + "/hq", timeout=10).text
+            check("군수: 보직을 무직책으로 변경하면 자동 해제 (effective_tier=member · 전체 권한 소멸 · admin 탭 미노출)",
+                  rr.status_code == 200 and me_logi2.get("tier") == "member" and me_logi2.get("effective_tier") == "member"
+                  and set(me_logi2["permissions"]) == set(_hr_rules.permissions_for("member"))
+                  and logi_html2.count('data-tab="') == 3
+                  and all(k not in logi_html2 for k in ['data-tab="enlistments"', 'data-tab="notices"', 'data-tab="roles"',
+                                                        'data-tab="users"', 'data-tab="audit"', 'data-tab="loginlogs"']),
+                  json.dumps({"tier": me_logi2.get("tier"), "eff": me_logi2.get("effective_tier"),
+                              "tabs": logi_html2.count('data-tab="'), "perms": me_logi2.get("permissions")}, ensure_ascii=False)[:300])
+            r = s_logi.post(base6 + "/api/hq/notices", json={"title": "해제 후 군수 공지", "body": "권한 없음 검증", "category": "육군 본부"}, timeout=10)
+            check("군수: 무직책 변경 후 공지 작성 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:160])
+            r = s_logi.post(base6 + f"/api/hq/enlistments/{e_logi_keep}/approve", json={}, timeout=10)
+            check("군수: 무직책 변경 후 전입 승인 → 403", r.status_code == 403 and err_code(r)[0] == "PERMISSION_DENIED", r.text[:160])
         finally:
             try:
                 p6.send_signal(signal.SIGTERM); p6.wait(timeout=8)

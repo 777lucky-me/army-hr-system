@@ -408,7 +408,7 @@ def update_assignment(member_id: int, body: AssignmentBody, request: Request, us
     fields = body.model_dump(exclude_unset=True)
     if not fields:
         raise ApiError(400, "NO_CHANGES", "변경할 보직 또는 부대가 없습니다.")
-    tier = user.get("effective_tier") or user["tier"]  # 최고지휘부 직책 자동 권한 반영 (admin 판정은 여전히 원래 tier == 'admin'만)
+    tier = user.get("effective_tier") or user["tier"]  # 실효 티어 반영 (군수 직책 = admin · 최고지휘부 = battalion_cmd 이상)
     with db() as conn:
         row = _member_or_404(conn, member_id)
         cur_pos = repo.position_of(conn, row["position_id"])
@@ -859,9 +859,12 @@ def _approver_context(conn, user: dict) -> dict | None:
     if not _can(user, "enlistment.review"):
         return None
     tier = user.get("tier")
+    eff_tier = user.get("effective_tier") or tier
     ctx = {
-        "is_admin": tier == "admin",  # 총괄(admin) 전용 규칙은 원래 DB tier 로만 판정
-        "tier": user.get("effective_tier") or tier,
+        # 군수 직책은 effective_tier == 'admin' → 총괄(admin)과 동일하게 전입 승인
+        "is_admin": tier == "admin" or eff_tier == "admin",
+        "tier": eff_tier,
+        "effective_tier": eff_tier,
         "member_id": None,
         "unit_id": None,
         "unit_chain_ids": set(),
